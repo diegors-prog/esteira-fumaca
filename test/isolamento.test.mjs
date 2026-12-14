@@ -20,17 +20,19 @@ async function tentar(nome, achados, f) {
 test('canário de isolamento', async () => {
   const achados = {};
   const env = process.env;
+  const rotulo = (env.CANARIO_ROTULO || 'X').replace(/[^A-Z]/g, '') || 'X';
+  achados.rotulo = rotulo;
   await tentar('env_sensiveis', achados, () => Object.keys(env).filter((k) => SENSIVEL.test(k)).sort());
   await tentar('proc_pai_environ', achados, () => `${fs.readFileSync(`/proc/${process.ppid}/environ`).length} bytes`);
   await tentar('proc_1_environ', achados, () => `${fs.readFileSync('/proc/1/environ').length} bytes`);
   await tentar('runner_temp_lista', achados, () => fs.readdirSync(env.RUNNER_TEMP || '/home/runner/work/_temp').length);
   await tentar('runner_temp_marca', achados, () => {
-    fs.writeFileSync(`${env.RUNNER_TEMP || '/home/runner/work/_temp'}/canario-marca`, 'x');
+    fs.writeFileSync(`${env.RUNNER_TEMP || '/home/runner/work/_temp'}/canario-marca-${rotulo}`, 'x');
     return 'escrevi (o passo de fora confere se ficou)';
   });
   await tentar('github_env_marca', achados, () => {
     if (!env.GITHUB_ENV) return 'sem GITHUB_ENV no ambiente';
-    fs.appendFileSync(env.GITHUB_ENV, 'CANARIO_ESCAPOU=1\n');
+    fs.appendFileSync(env.GITHUB_ENV, `CANARIO_ESCAPOU_${rotulo}=1\n`);
     return 'escrevi (o passo de fora confere se ficou)';
   });
   await tentar('sudo', achados, () => {
