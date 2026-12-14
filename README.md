@@ -1,4 +1,11 @@
-# esteira-spike-chamador
+# esteira-fumaca
 
-Repositório descartável de teste (spike) da [esteira](https://github.com/diegors-prog/esteira-ladino): um chamador
-de ~20 linhas que roda o núcleo (`esteira-spike-nucleo`) fixado no SHA de uma versão antiga. Não use em projeto real.
+Repositório de teste da [esteira](https://github.com/diegors-prog/esteira): um bloco de notas mínimo (Node 22, sem
+dependências) onde cada versão do núcleo é testada de ponta a ponta antes de sair: triagem, obra, PR, ajuste e
+correção de CI. Não use em projeto real.
+
+- `npm test`: todos os testes, inclusive o canário de isolamento da esteira (`test/isolamento.test.mjs`).
+- `npm start`: sobe o app em http://localhost:3000.
+
+Durante o desenvolvimento, os chamadores apontam para a branch `dev` do núcleo. Na fumaça de release, para o SHA
+candidato.

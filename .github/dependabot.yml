@@ -3,12 +3,13 @@ updates:
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
-      interval: daily
+      interval: weekly
+    cooldown:
+      default-days: 3
+      exclude: ["diegors-prog/esteira/*"]
     groups:
       esteira:
-        patterns: ["diegors-prog/esteira-spike-nucleo/*"]
-    cooldown:
-      exclude: ["diegors-prog/esteira-spike-nucleo/*"]
-    ignore:
-      - dependency-name: "diegors-prog/esteira-spike-nucleo/*"
-        update-types: ["version-update:semver-major"]
+        patterns: ["diegors-prog/esteira/*"]
+      actions:
+        patterns: ["*"]
+        exclude-patterns: ["diegors-prog/esteira/*"]

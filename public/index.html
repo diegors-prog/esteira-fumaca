@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Notas</title>
+  <link rel="stylesheet" href="/estilo.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <main>
+    <h1>Notas</h1>
+    <form id="nova">
+      <label for="texto">Nova nota</label>
+      <textarea id="texto" name="texto" maxlength="280" rows="3" required></textarea>
+      <button type="submit">Salvar</button>
+      <p id="erro" role="alert"></p>
+    </form>
+    <ul id="notas"></ul>
+  </main>
+</body>
+</html>
