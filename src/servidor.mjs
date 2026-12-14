@@ -1,0 +1,72 @@
+// Servidor HTTP do bloco de notas: estáticos por lista fechada e a API JSON em /api/notas. As notas ficam em memória.
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { criarNota, ordenarNotas } from './notas.mjs';
+
+const PUBLICO = new URL('../public/', import.meta.url);
+
+/** Só estes arquivos são servidos: caminho → [arquivo em public/, tipo]. */
+const ESTATICOS = new Map([
+  ['/', ['index.html', 'text/html; charset=utf-8']],
+  ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
+  ['/estilo.css', ['estilo.css', 'text/css; charset=utf-8']],
+]);
+
+export const LIMITE_CORPO = 4 * 1024;
+
+const JSON_UTF8 = 'application/json; charset=utf-8';
+
+function responder(res, status, corpo, tipo = JSON_UTF8) {
+  res.writeHead(status, {
+    'content-type': tipo,
+    'content-security-policy': "default-src 'self'",
+    'x-content-type-options': 'nosniff',
+  });
+  res.end(tipo === JSON_UTF8 ? JSON.stringify(corpo) : corpo);
+}
+
+function erroHttp(status, mensagem) {
+  return Object.assign(new Error(mensagem), { status });
+}
+
+async function lerJson(req) {
+  const partes = [];
+  let tamanho = 0;
+  for await (const parte of req) {
+    tamanho += parte.length;
+    if (tamanho > LIMITE_CORPO) throw erroHttp(413, `o corpo passa de ${LIMITE_CORPO} bytes`);
+    partes.push(parte);
+  }
+  try {
+    return JSON.parse(Buffer.concat(partes).toString('utf8'));
+  } catch {
+    throw erroHttp(400, 'o corpo não é um JSON válido');
+  }
+}
+
+/** Cria o servidor (sem escutar). Opções: notas iniciais, relógio e gerador de id (para os testes). */
+export function criarServidor({ notas = [], relogio, gerarId } = {}) {
+  return createServer(async (req, res) => {
+    try {
+      const { pathname } = new URL(req.url, 'http://localhost');
+      if (pathname === '/api/notas') {
+        if (req.method === 'GET') return responder(res, 200, ordenarNotas(notas));
+        if (req.method !== 'POST') return responder(res, 405, { erro: 'método não permitido' });
+        const corpo = await lerJson(req);
+        let nota;
+        try {
+          nota = criarNota(corpo?.texto, { agora: relogio, gerarId });
+        } catch (erro) {
+          return responder(res, 400, { erro: erro.message });
+        }
+        notas.push(nota);
+        return responder(res, 201, nota);
+      }
+      const estatico = req.method === 'GET' ? ESTATICOS.get(pathname) : undefined;
+      if (estatico) return responder(res, 200, await readFile(new URL(estatico[0], PUBLICO)), estatico[1]);
+      return responder(res, 404, { erro: 'não encontrado' });
+    } catch (erro) {
+      return responder(res, erro.status ?? 500, { erro: erro.status ? erro.message : 'erro interno' });
+    }
+  });
+}

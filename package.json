@@ -1,0 +1,14 @@
+{
+  "name": "esteira-fumaca",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Bloco de notas mínimo onde a esteira é testada de ponta a ponta.",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node src/index.mjs",
+    "test": "node --test \"test/**/*.test.mjs\""
+  }
+}

@@ -1,0 +1,62 @@
+name: CI
+
+# Roda em todo push da main, das branches da esteira (esteira/**) e das suas (feature/**, fix/**), e do Dependabot.
+# Só no push, de propósito: o PR da esteira é aberto pelo GITHUB_TOKEN, e o GitHub segura o run de pull_request
+# desse PR esperando aprovação manual. O check do push aparece no PR do mesmo jeito (mesmo commit).
+on:
+  push:
+    branches:
+      - main
+      - "esteira/**"
+      - "feature/**"
+      - "fix/**"
+      - "dependabot/**"
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  testes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Baixa o código
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Instala o Node 22
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      # Só os testes do app. O canário (test/isolamento.test.mjs) roda dentro do isolamento da esteira, no npm test.
+      - name: Testes do app
+        run: node --test "test/app/**/*.test.mjs"
+
+  actionlint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Baixa o código
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Cada erro do actionlint vira anotação no check, que se lê sem login.
+      - name: Liga as anotações do actionlint
+        run: echo "::add-matcher::.github/actionlint-matcher.json"
+
+      - name: Confere os workflows
+        uses: docker://rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 # 1.7.12
+        with:
+          args: -no-color

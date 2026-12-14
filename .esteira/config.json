@@ -1,0 +1,14 @@
+{
+  "versao": 1,
+  "pessoas": {
+    "diegors-prog": { "pode": ["pedir", "responder", "aprovar"] }
+  },
+  "implementar_tamanhos": ["P"],
+  "max_rodadas_perguntas": 2,
+  "especialistas": ["ux", "front-web", "back-end", "seguranca", "arquiteto"],
+  "branch_base": "main",
+  "comandos": {
+    "aprovar": ["aprovado", "aprovada", "aprovo", "pode implementar"],
+    "tentar_de_novo": ["tentar de novo", "tenta de novo"]
+  }
+}
