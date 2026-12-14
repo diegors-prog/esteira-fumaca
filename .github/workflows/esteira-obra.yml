@@ -18,6 +18,6 @@ jobs:
     permissions:
       contents: write
       id-token: write
-    uses: diegors-prog/esteira-spike-nucleo/.github/workflows/obra.yml@e8bbbbf92f670e92ad3522c2142d27fada2ef15b # v0.1.5
+    uses: diegors-prog/esteira-spike-nucleo/.github/workflows/obra.yml@a239519070d51fd0363ed091526cb5482ef4518f # v0.1.6
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
