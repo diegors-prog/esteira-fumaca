@@ -1,6 +1,7 @@
 name: Esteira spike · obra
 
 # Chamador do spike: só diz quando rodar e chama o núcleo, fixado no SHA da tag (a versão vai no comentário).
+# A fila fica neste job (prova 1 do passo 0b): várias obras seguidas rodam em série, sem cancelar nenhuma.
 on:
   workflow_run:
     workflows: [Gatilho]
@@ -11,10 +12,12 @@ permissions: {}
 
 jobs:
   obra:
+    concurrency:
+      group: esteira-obra
+      queue: max
     permissions:
       contents: write
       id-token: write
-      actions: write
-    uses: diegors-prog/esteira-spike-nucleo/.github/workflows/obra.yml@9d426c77c9252b7cdab9dc14c9bc75146c1e204f # v0.1.3
+    uses: diegors-prog/esteira-spike-nucleo/.github/workflows/obra.yml@e8bbbbf92f670e92ad3522c2142d27fada2ef15b # v0.1.5
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
