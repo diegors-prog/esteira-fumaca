@@ -1,14 +1,22 @@
 {
-  "versao": 1,
-  "pessoas": {
-    "diegors-prog": { "pode": ["pedir", "responder", "aprovar"] }
+  "versao": 2,
+  "pessoas": { "diegors-prog": { "pode": ["pedir", "responder", "aprovar"] } },
+  "auth": { "credencial": "assinatura", "titular": "diegors-prog" },
+  "branches": { "base": "main" },
+  "stack": { "node": "22" },
+  "verificacao": { "teste": "npm test", "comandos": ["npm test"] },
+  "caminhos": {
+    "editaveis": ["src/**", "public/**", "test/app/**", "README.md"],
+    "protegidos": ["package.json", "test/isolamento.test.mjs"]
   },
+  "ci": { "workflow": "CI", "checks": ["testes", "actionlint", "esteira-pin"] },
+  "modelos": { "triagem": "sonnet", "obra": "sonnet" },
+  "rodadas_perguntas": 2,
   "implementar_tamanhos": ["P"],
-  "max_rodadas_perguntas": 2,
   "especialistas": ["ux", "front-web", "back-end", "seguranca", "arquiteto"],
-  "branch_base": "main",
   "comandos": {
     "aprovar": ["aprovado", "aprovada", "aprovo", "pode implementar"],
     "tentar_de_novo": ["tentar de novo", "tenta de novo"]
-  }
+  },
+  "aviso": { "canal": "nenhum", "origens": {} }
 }
