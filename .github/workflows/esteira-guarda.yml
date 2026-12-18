@@ -1,0 +1,18 @@
+# Esteira · guarda. Chamador do fumaça: durante o desenvolvimento aponta para a branch dev do núcleo (na fumaça de
+# release, para o SHA candidato). Lógica e segurança em diegors-prog/esteira. Os filtros do if: são os do contrato 1.
+name: Esteira · guarda
+on:
+  push:
+    branches: ['main']
+permissions: {}
+jobs:
+  esteira:
+    if: >-
+      vars.ESTEIRA_DESLIGADA != 'true'
+    permissions: { contents: read, issues: write, pull-requests: read }
+    uses: diegors-prog/esteira/.github/workflows/esteira-guarda.yml@dev
+    with: { chamador: '1' }
+    secrets:
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      ESTEIRA_WEBHOOK_URL: ${{ secrets.ESTEIRA_WEBHOOK_URL }}

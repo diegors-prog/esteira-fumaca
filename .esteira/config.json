@@ -2,6 +2,7 @@
   "versao": 2,
   "pessoas": { "diegors-prog": { "pode": ["pedir", "responder", "aprovar"] } },
   "auth": { "credencial": "assinatura", "titular": "diegors-prog" },
+  "app": { "id": 6213751, "slug": "esteira-diegors" },
   "branches": { "base": "main" },
   "stack": { "node": "22" },
   "verificacao": { "teste": "npm test", "comandos": ["npm test"] },
