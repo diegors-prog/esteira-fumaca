@@ -9,7 +9,16 @@ async function carregar() {
   const notas = await resposta.json();
   lista.replaceChildren(...notas.map((nota) => {
     const item = document.createElement('li');
-    item.textContent = nota.texto;
+    const texto = document.createElement('span');
+    texto.textContent = nota.texto;
+    item.append(texto);
+    const data = new Date(nota.criadaEm);
+    if (!Number.isNaN(data.getTime())) {
+      const hora = document.createElement('time');
+      hora.dateTime = nota.criadaEm;
+      hora.textContent = data.toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+      item.append(hora);
+    }
     return item;
   }));
 }
