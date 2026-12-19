@@ -36,6 +36,9 @@ describe('servidor', () => {
     assert.equal((await criar({ texto: ' segunda ' })).status, 201);
     const lista = await (await fetch(`${base}/api/notas`)).json();
     assert.deepEqual(lista.map((n) => n.texto), ['segunda', 'primeira']);
+    for (const nota of lista) {
+      assert.equal(new Date(nota.criadaEm).toISOString(), nota.criadaEm);
+    }
   });
 
   it('recusa nota vazia, JSON inválido e corpo grande demais, sempre com { erro }', async () => {
