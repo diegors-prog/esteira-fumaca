@@ -1,12 +1,16 @@
+import { textoContagem } from '/contagem.js';
+
 // Tela do bloco de notas. Dado do usuário entra na página só por textContent.
 const lista = document.querySelector('#notas');
 const formulario = document.querySelector('#nova');
 const campo = document.querySelector('#texto');
 const erro = document.querySelector('#erro');
+const contador = document.querySelector('#contador');
 
 async function carregar() {
   const resposta = await fetch('/api/notas');
   const notas = await resposta.json();
+  contador.textContent = textoContagem(notas.length);
   lista.replaceChildren(...notas.map((nota) => {
     const item = document.createElement('li');
     const texto = document.createElement('span');
