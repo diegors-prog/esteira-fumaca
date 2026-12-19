@@ -1,0 +1,57 @@
+name: esteira-pin
+
+# O check esteira-pin do fumaça em desenvolvimento. O núcleo exige esse check no ruleset da base antes de qualquer obra
+# (ci.checks do config). A versão do modelo confere que cada chamador aponta para o SHA de uma tag oficial do núcleo;
+# aqui os chamadores apontam para a branch dev, e aquela conferência nunca passaria. Esta confere que os 5 chamadores
+# existem e que cada um aponta, uma vez só, para o workflow de mesmo nome do núcleo, em @dev.
+# Só no push, como a CI: o run de pull_request do PR da esteira fica esperando aprovação manual.
+on:
+  push:
+    branches:
+      - main
+      - "esteira/**"
+      - "feature/**"
+      - "fix/**"
+      - "dependabot/**"
+  workflow_dispatch:
+
+concurrency:
+  group: esteira-pin-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  esteira-pin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Baixa o código
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Os 5 chamadores apontam para a branch dev do núcleo
+        run: |
+          set -eu
+          for nome in triagem implementar ajustar corrigir-ci guarda; do
+            f=".github/workflows/esteira-$nome.yml"
+            if [ ! -f "$f" ]; then
+              echo "::error file=$f::chamador não encontrado"
+              exit 1
+            fi
+            n=$(grep -cE '^[[:space:]]+uses:[[:space:]]+diegors-prog/esteira/' "$f" || true)
+            if [ "$n" != "1" ]; then
+              echo "::error file=$f::esperava 1 uses do núcleo, achei $n"
+              exit 1
+            fi
+            esperado="uses: diegors-prog/esteira/.github/workflows/esteira-$nome.yml@dev"
+            achado=$(grep -E '^[[:space:]]+uses:[[:space:]]+diegors-prog/esteira/' "$f" | sed -E 's/^[[:space:]]+//')
+            if [ "$achado" != "$esperado" ]; then
+              echo "::error file=$f::esperava '$esperado', achei '$achado'"
+              exit 1
+            fi
+          done
+          echo "Os 5 chamadores apontam para diegors-prog/esteira em @dev (fumaça em desenvolvimento)."

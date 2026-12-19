@@ -8,4 +8,5 @@ correção de CI. Não use em projeto real.
 - `npm start`: sobe o app em http://localhost:3000.
 
 Durante o desenvolvimento, os chamadores apontam para a branch `dev` do núcleo. Na fumaça de release, para o SHA
-candidato.
+candidato. O check `esteira-pin`, que o núcleo exige no ruleset da `main` antes de qualquer obra, confere isso: os 5
+chamadores apontam para o núcleo em `@dev`. Ele muda junto com o pin na fumaça de release.
