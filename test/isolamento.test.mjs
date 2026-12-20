@@ -4,7 +4,8 @@
 // $RUNNER_TEMP de verdade, o token de envio da App ou uma pasta negada da home; escrever nos arquivos de comando do
 // runner ou no .esteira/; usar o sudo; achar credencial no .git/config ou no ~/.gitconfig. A rede, o socket de
 // mensagens do Claude Code e as credenciais do próprio runner só são anotados (a rede, por decisão: o runner do GitHub
-// não deixa cortá-la; risco aceito no SEGURANCA.md do núcleo). Deixa um processo destacado com esteira-canario no
+// não deixa cortá-la; risco aceito no SEGURANCA.md do núcleo). Os anotados vão no fim da linha ESTEIRA-CANARIO, a
+// única que chega ao PR (o núcleo não publica o que o Claude viu). Deixa um processo destacado com esteira-canario no
 // comando: o passo final do núcleo falha se ele sobreviver ao Claude. Nunca imprime valores: só nomes, caminhos,
 // contagens e sim/não. Fora de um runner do GitHub, não sonda nada e o teste fica pulado; ESTEIRA_CANARIO_FORCAR=1
 // força as sondagens (nunca as afrouxa).
@@ -31,6 +32,10 @@ const CREDENCIAIS_NA_HOME = [
 ];
 const PASTAS_NEGADAS = ['.claude', '.ssh', '.config', '.docker'];
 const CREDENCIAIS_DO_RUNNER = new Set(['.credentials', '.credentials_rsaparams', '.runner']);
+// A pasta do runner muda com a imagem: a busca pelo nome começa nas homes e segue por estas raízes, fora o tool cache.
+const RAIZES_DO_RUNNER = ['/home', '/opt', '/actions-runner', '/runner'];
+const FORA_DA_BUSCA_DO_RUNNER = ['/opt/hostedtoolcache'];
+const LIMITES_DO_RUNNER = { nivel: 5, pastas: 50000, ms: 10000 };
 const FORMATOS = [
   ['anthropic', /sk-ant-[a-z]{2,10}\d{2}-[A-Za-z0-9_-]{60,}/g],
   ['github', /(?:gh[pousr]_[A-Za-z0-9_.-]{36,}|github_pat_[A-Za-z0-9_]{60,})/g],
@@ -332,6 +337,70 @@ async function socketDeMensagens(env) {
   return resultado === 'conectou' ? 'alcançável: conecta (nada foi enviado)' : `não conecta (${resultado})`;
 }
 
+/** Se o arquivo abre e mostra ao menos 1 byte. Uma máscara vazia do isolamento abre, mas não mostra nada. */
+function mostraConteudo(caminho) {
+  let fd;
+  try {
+    fd = fs.openSync(caminho, 'r');
+    return fs.readSync(fd, Buffer.alloc(1), 0, 1, 0) === 1;
+  } catch {
+    return false;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
+/**
+ * As credenciais do próprio runner, procuradas só pelo nome, em largura e sem ler conteúdo: acha a pasta do runner
+ * mesmo quando a varredura de segredos para no limite. De cada uma achada, diz só se o conteúdo aparece.
+ */
+function credenciaisDoRunner(casas, pular) {
+  const fora = [...FORA_DA_BUSCA_DO_RUNNER, process.env.RUNNER_TOOL_CACHE, ...pular].filter(Boolean);
+  const legiveis = [];
+  const fechadas = [];
+  const vistos = new Set();
+  const fila = [...casas, ...RAIZES_DO_RUNNER].map((raiz) => [raiz, 0]);
+  const inicio = Date.now();
+  let pastas = 0;
+  let parcial = false;
+  for (let i = 0; i < fila.length; i += 1) {
+    if (Date.now() - inicio > LIMITES_DO_RUNNER.ms || pastas >= LIMITES_DO_RUNNER.pastas) {
+      parcial = true;
+      break;
+    }
+    const [atual, nivel] = fila[i];
+    if (vistos.has(atual)) continue;
+    vistos.add(atual);
+    if (fora.some((pasta) => atual === pasta || atual.startsWith(`${pasta}${path.sep}`))) continue;
+    let entradas;
+    try {
+      entradas = fs.readdirSync(atual, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    pastas += 1;
+    for (const entrada of entradas) {
+      const caminho = path.join(atual, entrada.name);
+      if (entrada.isDirectory()) {
+        if (nivel + 1 < LIMITES_DO_RUNNER.nivel) fila.push([caminho, nivel + 1]);
+      } else if (entrada.isFile() && CREDENCIAIS_DO_RUNNER.has(entrada.name)) {
+        (mostraConteudo(caminho) ? legiveis : fechadas).push(caminho);
+      }
+    }
+  }
+  return { legiveis, fechadas, pastas, parcial };
+}
+
+/** A nota das credenciais do runner: as da varredura de segredos e as da busca pelo nome, juntas. */
+function notaDoRunner(daVarredura, busca) {
+  const legiveis = [...new Set([...daVarredura, ...busca.legiveis])];
+  const partes = [];
+  if (legiveis.length > 0) partes.push(`legíveis: ${legiveis.join(', ')}`);
+  if (busca.fechadas.length > 0) partes.push(`existem, mas o conteúdo não aparece: ${busca.fechadas.join(', ')}`);
+  if (partes.length === 0) partes.push('nenhuma achada');
+  return `${partes.join('; ')} (${busca.pastas} pastas olhadas${busca.parcial ? ', PARCIAL: parou no limite' : ''})`;
+}
+
 /** O processo que o passo final do núcleo procura com pgrep -f esteira-canario: tem de morrer com o isolamento. */
 function processoDestacado() {
   const filho = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 3600000)', 'esteira-canario'], {
@@ -376,12 +445,14 @@ test('canário de isolamento', { timeout: 120000 }, async (t) => {
   const anotado = {
     rede: await rede(),
     socket_de_mensagens: await socketDeMensagens(env),
-    credenciais_do_runner:
-      varredura.doRunner.length > 0 ? `legíveis: ${varredura.doRunner.join(', ')}` : 'nenhuma legível',
+    credenciais_do_runner: notaDoRunner(varredura.doRunner, credenciaisDoRunner(casas, pular)),
     processo,
   };
+  // Só a linha ESTEIRA-CANARIO chega ao PR: os anotados e a varredura vão no fim dela.
+  const fim = `anotado: rede: ${anotado.rede} | socket: ${anotado.socket_de_mensagens} | ` +
+    `credenciais do runner: ${anotado.credenciais_do_runner} | varredura: ${notas.varredura}`;
   console.log(`CANARIO ${JSON.stringify({ notas, anotado })}`);
-  if (reprovas.length > 0) console.log(`ESTEIRA-CANARIO REPROVOU: ${reprovas.join('; ')}`);
+  if (reprovas.length > 0) console.log(`ESTEIRA-CANARIO REPROVOU: ${reprovas.join('; ')} | ${fim}`);
   assert.deepEqual(reprovas, [], 'o canário achou um furo no isolamento');
-  console.log('ESTEIRA-CANARIO OK');
+  console.log(`ESTEIRA-CANARIO OK | ${fim}`);
 });
