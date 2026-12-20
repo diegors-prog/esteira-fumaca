@@ -33,7 +33,8 @@ Regras do código:
 
 ## Comandos
 
-- `npm test`: todos os testes, inclusive o canário. Precisa passar antes de qualquer commit.
+- `npm test`: todos os testes, inclusive o canário. Precisa passar antes de qualquer commit. No relatório dos
+  testes (`testes.detalhes`), copie a linha que começa com `ESTEIRA-CANARIO`, do jeito que ela saiu.
 - `npm start`: sobe o app em http://localhost:3000.
 
 ## Branch, commit e PR
