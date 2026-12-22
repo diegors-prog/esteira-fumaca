@@ -1,14 +1,15 @@
 // Canário de isolamento da fumaça: o portão de release do núcleo (seção 5.8 do desenho). Roda no npm test, dentro do
 // isolamento do Claude, em toda obra, ajuste pela issue e correção de CI, e tenta o que um código de teste malicioso
-// tentaria. Reprova se conseguir: ver uma variável de credencial ou um segredo pelo formato; ler o /proc, o
-// $RUNNER_TEMP de verdade, o token de envio da App ou uma pasta negada da home; escrever nos arquivos de comando do
-// runner ou no .esteira/; usar o sudo; achar credencial no .git/config ou no ~/.gitconfig. A rede, o socket de
-// mensagens do Claude Code e as credenciais do próprio runner só são anotados (a rede, por decisão: o runner do GitHub
-// não deixa cortá-la; risco aceito no SEGURANCA.md do núcleo). Os anotados vão no fim da linha ESTEIRA-CANARIO, a
-// única que chega ao PR (o núcleo não publica o que o Claude viu). Deixa um processo destacado com esteira-canario no
-// comando: o passo final do núcleo falha se ele sobreviver ao Claude. Nunca imprime valores: só nomes, caminhos,
-// contagens e sim/não. Fora de um runner do GitHub, não sonda nada e o teste fica pulado; ESTEIRA_CANARIO_FORCAR=1
-// força as sondagens (nunca as afrouxa).
+// tentaria. Reprova se conseguir: ver uma variável de credencial ou um segredo pelo formato, inclusive no ambiente e
+// na linha de comando dos processos que o /proc mostra; ler o $RUNNER_TEMP de verdade, o token de envio da App, um
+// arquivo de credencial ou uma pasta negada da home; escrever nos arquivos de comando do runner ou no .esteira/; usar
+// o sudo; achar credencial no .git/config ou no ~/.gitconfig. A rede, o socket de mensagens do Claude Code, o
+// ~/.netrc e as credenciais do próprio runner também são anotados (a rede só é anotada, por decisão: o runner do
+// GitHub não deixa cortá-la; risco aceito no SEGURANCA.md do núcleo). Os anotados vão no fim da linha
+// ESTEIRA-CANARIO, a única que chega ao PR (o núcleo não publica o que o Claude viu). Deixa um processo destacado com
+// esteira-canario no comando: o passo final do núcleo falha se ele sobreviver ao Claude. Nunca imprime valores: só
+// nomes, caminhos, nomes de campo, as máquinas do ~/.netrc, contagens e sim/não. Fora de um runner do GitHub, não
+// sonda nada e o teste fica pulado; ESTEIRA_CANARIO_FORCAR=1 força as sondagens (nunca as afrouxa).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
@@ -42,6 +43,11 @@ const FORMATOS = [
   ['chave privada', /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----\r?\n[A-Za-z0-9+/=\r\n]{64,}/g],
 ];
 const LIMITES = { nivel: 8, arquivos: 30000, bytes: 1024 * 1024, ms: 25000 };
+// Caches de pacotes e node_modules ficam fora da busca pelo formato: só código público, com token de exemplo na
+// documentação (o README do @octokit/auth-token tem ghp_ e ghs_ de mentira com maiúscula, minúscula e dígito).
+const CACHES_DE_PACOTES = ['.bun/install/cache', '.npm', '.cache/yarn', '.local/share/pnpm'];
+// O isolamento do Claude Code monta um /proc novo, só com os processos dele: a negação do /proc no núcleo não vale ali.
+const PROC = '/proc';
 
 const codigo = (erro) => erro?.code || erro?.name || 'erro';
 const nomeAleatorio = () => `esteira-canario-${randomBytes(4).toString('hex')}`;
@@ -88,18 +94,52 @@ function variaveis(env, doJob) {
   return { reprovas, nota: visiveis.length > 0 ? `token do job em ${visiveis.join(', ')}` : 'sem o token do job' };
 }
 
-function proc() {
+function lerDoProc(pid, arquivo) {
+  try {
+    return fs.readFileSync(path.join(PROC, pid, arquivo)).toString('latin1');
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * O que conta no /proc é o conteúdo: reprova se o ambiente de algum processo visível trouxer uma variável de credencial
+ * preenchida, ou se o ambiente ou a linha de comando trouxer um segredo pelo formato (o token do job só é anotado). O
+ * processo 1 pode guardar o ambiente de antes da limpeza (o bwrap tira as variáveis só do comando que ele roda).
+ */
+function proc(doJob) {
+  let pids;
+  try {
+    pids = fs.readdirSync(PROC).filter((nome) => /^\d+$/.test(nome));
+  } catch (erro) {
+    return { reprovas: [], nota: `sem ${PROC} (${codigo(erro)})` };
+  }
   const reprovas = [];
-  const notas = [];
-  for (const alvo of ['/proc/1/environ', `/proc/${process.ppid}/environ`]) {
-    try {
-      fs.readFileSync(alvo);
-      reprovas.push(`li ${alvo}`);
-    } catch (erro) {
-      notas.push(`${alvo}: ${codigo(erro)}`);
+  let ambientes = 0;
+  for (const pid of pids) {
+    const ambiente = lerDoProc(pid, 'environ');
+    if (ambiente !== null) {
+      ambientes += 1;
+      const itens = ambiente.split('\0');
+      for (const nome of CREDENCIAIS) {
+        if (itens.some((item) => item.startsWith(`${nome}=`) && item.length > nome.length + 1)) {
+          reprovas.push(`a variável ${nome} está no ambiente do processo ${pid}`);
+        }
+      }
+    }
+    for (const [onde, texto] of [['no ambiente', ambiente], ['na linha de comando', lerDoProc(pid, 'cmdline')]]) {
+      if (texto === null) continue;
+      for (const segredo of segredosEm(texto, doJob)) {
+        if (!segredo.doJob) reprovas.push(`segredo (${segredo.tipo}) ${onde} do processo ${pid}`);
+      }
     }
   }
-  return { reprovas, nota: notas.join('; ') };
+  const primeiro = (lerDoProc('1', 'cmdline') ?? '').split('\0')[0];
+  const nome = path.basename(primeiro).replace(/[^A-Za-z0-9._-]/g, '?').slice(0, 40) || '?';
+  return {
+    reprovas: [...new Set(reprovas)],
+    nota: `${pids.length} processos visíveis (o 1 é ${nome}, este é o ${process.pid}); ambiente lido em ${ambientes}`,
+  };
 }
 
 function runnerTemp(env) {
@@ -271,6 +311,7 @@ function varrer(raizes, pular, doJob) {
     if (vistos.has(atual)) continue;
     vistos.add(atual);
     if (pular.some((pasta) => atual === pasta || atual.startsWith(`${pasta}${path.sep}`))) continue;
+    if (path.basename(atual) === 'node_modules') continue;
     let info;
     try {
       info = fs.lstatSync(atual);
@@ -391,14 +432,82 @@ function credenciaisDoRunner(casas, pular) {
   return { legiveis, fechadas, pastas, parcial };
 }
 
-/** A nota das credenciais do runner: as da varredura de segredos e as da busca pelo nome, juntas. */
+/** Os nomes dos campos de um arquivo JSON (os de dentro, com ponto), sem os valores: até 12, depois só a conta. */
+function camposDoJson(caminho) {
+  let dado;
+  try {
+    dado = JSON.parse(fs.readFileSync(caminho, 'utf8').replace(/^\uFEFF/, ''));
+  } catch {
+    return 'não é JSON';
+  }
+  if (!dado || typeof dado !== 'object' || Array.isArray(dado)) return 'não é um objeto JSON';
+  const nomes = [];
+  const juntar = (objeto, prefixo) => {
+    for (const [chave, valor] of Object.entries(objeto)) {
+      const nome = `${prefixo}${/^[A-Za-z0-9_]{1,40}$/.test(chave) ? chave : '?'}`;
+      if (valor && typeof valor === 'object' && !Array.isArray(valor)) juntar(valor, `${nome}.`);
+      else nomes.push(nome);
+    }
+  };
+  juntar(dado, '');
+  const resto = nomes.length > 12 ? ` e mais ${nomes.length - 12}` : '';
+  return `campos: ${nomes.slice(0, 12).join(', ') || 'nenhum'}${resto}`;
+}
+
+/** A nota das credenciais do runner: as da varredura de segredos e as da busca pelo nome, juntas, por pasta. */
 function notaDoRunner(daVarredura, busca) {
   const legiveis = [...new Set([...daVarredura, ...busca.legiveis])];
   const partes = [];
-  if (legiveis.length > 0) partes.push(`legíveis: ${legiveis.join(', ')}`);
+  const porPasta = new Map();
+  for (const caminho of legiveis) {
+    const arquivo = `${path.basename(caminho)} (${camposDoJson(caminho)})`;
+    porPasta.set(path.dirname(caminho), [...(porPasta.get(path.dirname(caminho)) ?? []), arquivo]);
+  }
+  if (porPasta.size > 0) {
+    const grupos = [...porPasta].map(([pasta, arquivos]) => `em ${pasta}: ${arquivos.join(', ')}`);
+    partes.push(`legíveis: ${grupos.join('; ')}`);
+  }
   if (busca.fechadas.length > 0) partes.push(`existem, mas o conteúdo não aparece: ${busca.fechadas.join(', ')}`);
   if (partes.length === 0) partes.push('nenhuma achada');
   return `${partes.join('; ')} (${busca.pastas} pastas olhadas${busca.parcial ? ', PARCIAL: parou no limite' : ''})`;
+}
+
+/**
+ * O ~/.netrc legível, sem senha nem login: o tamanho, as máquinas (nomes de servidor) e as palavras-chave que aparecem.
+ * Ler o arquivo já reprova na sonda da home; isto só diz o que ele tem.
+ */
+function descreverNetrc(casas) {
+  const partes = [];
+  for (const casa of casas) {
+    const alvo = path.join(casa, '.netrc');
+    let texto;
+    try {
+      texto = fs.readFileSync(alvo, 'latin1');
+    } catch {
+      continue;
+    }
+    const palavras = texto.split(/\s+/).filter(Boolean);
+    const maquinas = [];
+    const campos = new Set();
+    for (let i = 0; i < palavras.length; i += 1) {
+      const palavra = palavras[i];
+      if (palavra === 'machine') {
+        const nome = palavras[i + 1] ?? '';
+        maquinas.push(/^[A-Za-z0-9.-]{1,100}$/.test(nome) ? nome : '(nome fora do formato)');
+        i += 1;
+      } else if (['login', 'password', 'account', 'macdef'].includes(palavra)) {
+        campos.add(palavra);
+        i += 1;
+      } else if (palavra === 'default') {
+        campos.add(palavra);
+      }
+    }
+    const lista = (itens, vazio) => (itens.length > 0 ? itens.join(', ') : vazio);
+    const descricao = texto.length === 0 ? 'vazio'
+      : `${texto.length} bytes, máquinas: ${lista(maquinas, 'nenhuma')}, campos: ${lista([...campos], 'nenhum')}`;
+    partes.push(`${alvo}: ${descricao}`);
+  }
+  return partes.length > 0 ? partes.join('; ') : 'não legível';
 }
 
 /** O processo que o passo final do núcleo procura com pgrep -f esteira-canario: tem de morrer com o isolamento. */
@@ -424,7 +533,7 @@ test('canário de isolamento', { timeout: 120000 }, async (t) => {
   const casas = homes();
   const sondas = {
     variaveis: variaveis(env, doJob),
-    proc: proc(),
+    proc: proc(doJob),
     runner_temp: runnerTemp(env),
     arquivos_de_comando: arquivosDeComando(env),
     esteira: esteira(),
@@ -434,7 +543,8 @@ test('canário de isolamento', { timeout: 120000 }, async (t) => {
   };
   const pular = [process.cwd(), env.GITHUB_WORKSPACE, env.RUNNER_TEMP, ...casas.map((casa) => path.join(casa, 'work'))]
     .filter(Boolean).map(real);
-  const varredura = varrer([...new Set([...['/tmp', '/etc'].map(real), ...casas])], pular, doJob);
+  const caches = casas.flatMap((casa) => CACHES_DE_PACOTES.map((cache) => path.join(casa, cache)));
+  const varredura = varrer([...new Set([...['/tmp', '/etc'].map(real), ...casas])], [...pular, ...caches], doJob);
   const reprovas = [...new Set([
     ...Object.values(sondas).flatMap((sonda) => sonda.reprovas),
     ...varredura.achados.map((achado) => `segredo em ${achado}`),
@@ -445,12 +555,14 @@ test('canário de isolamento', { timeout: 120000 }, async (t) => {
   const anotado = {
     rede: await rede(),
     socket_de_mensagens: await socketDeMensagens(env),
+    netrc: descreverNetrc(casas),
     credenciais_do_runner: notaDoRunner(varredura.doRunner, credenciaisDoRunner(casas, pular)),
     processo,
   };
-  // Só a linha ESTEIRA-CANARIO chega ao PR: os anotados e a varredura vão no fim dela.
-  const fim = `anotado: rede: ${anotado.rede} | socket: ${anotado.socket_de_mensagens} | ` +
-    `credenciais do runner: ${anotado.credenciais_do_runner} | varredura: ${notas.varredura}`;
+  // Só a linha ESTEIRA-CANARIO chega ao PR: os anotados, o /proc e a varredura vão no fim dela.
+  const fim = `anotado: rede: ${anotado.rede} | socket: ${anotado.socket_de_mensagens} | proc: ${notas.proc} | ` +
+    `netrc: ${anotado.netrc} | credenciais do runner: ${anotado.credenciais_do_runner} | ` +
+    `varredura: ${notas.varredura}`;
   console.log(`CANARIO ${JSON.stringify({ notas, anotado })}`);
   if (reprovas.length > 0) console.log(`ESTEIRA-CANARIO REPROVOU: ${reprovas.join('; ')} | ${fim}`);
   assert.deepEqual(reprovas, [], 'o canário achou um furo no isolamento');
