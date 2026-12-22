@@ -59,3 +59,49 @@ describe('servidor', () => {
     assert.equal((await fetch(`${base}/estilo.css`)).status, 200);
   });
 });
+
+describe('servidor: ?limite=N', () => {
+  let servidor;
+  let base;
+  const MENSAGEM = { erro: 'o limite precisa ser um número inteiro de 1 a 100' };
+
+  before(async () => {
+    const notas = [1, 2, 3].map((i) => ({ id: `l${i}`, texto: `nota ${i}`, criadaEm: `2026-12-14T12:00:0${i}.000Z` }));
+    servidor = criarServidor({ notas });
+    await new Promise((pronto) => servidor.listen(0, '127.0.0.1', pronto));
+    base = `http://127.0.0.1:${servidor.address().port}`;
+  });
+
+  after(() => new Promise((pronto) => servidor.close(pronto)));
+
+  const textos = async (consulta) => {
+    const r = await fetch(`${base}/api/notas${consulta}`);
+    assert.equal(r.status, 200);
+    return (await r.json()).map((n) => n.texto);
+  };
+
+  it('sem limite devolve a lista inteira', async () => {
+    assert.deepEqual(await textos(''), ['nota 3', 'nota 2', 'nota 1']);
+  });
+
+  it('devolve só as N mais novas, na ordem de sempre', async () => {
+    assert.deepEqual(await textos('?limite=2'), ['nota 3', 'nota 2']);
+    assert.deepEqual(await textos('?limite=1'), ['nota 3']);
+  });
+
+  it('aceita 100 e limite maior que o total devolve todas', async () => {
+    assert.deepEqual(await textos('?limite=100'), ['nota 3', 'nota 2', 'nota 1']);
+  });
+
+  it('parâmetro repetido: vale o primeiro', async () => {
+    assert.deepEqual(await textos('?limite=1&limite=abc'), ['nota 3']);
+  });
+
+  for (const valor of ['', '0', '-1', '1.5', 'abc', '101', '01', '1000', '%20']) {
+    it(`recusa limite "${valor}" com 400`, async () => {
+      const r = await fetch(`${base}/api/notas?limite=${valor}`);
+      assert.equal(r.status, 400);
+      assert.deepEqual(await r.json(), MENSAGEM);
+    });
+  }
+});
