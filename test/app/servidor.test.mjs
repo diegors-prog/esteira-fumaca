@@ -1,5 +1,6 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { textoContagem } from '../../public/contagem.js';
 import { LIMITE_CORPO, criarServidor } from '../../src/servidor.mjs';
 
 describe('servidor', () => {
@@ -19,6 +20,20 @@ describe('servidor', () => {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: typeof corpo === 'string' ? corpo : JSON.stringify(corpo),
+  });
+
+  it('serve o contador e o módulo de contagem', async () => {
+    const html = await (await fetch(`${base}/`)).text();
+    assert.match(html, /<p id="contador" aria-live="polite"><\/p>/);
+    const r = await fetch(`${base}/contagem.js`);
+    assert.equal(r.status, 200);
+    assert.match(r.headers.get('content-type'), /^text\/javascript/);
+  });
+
+  it('textoContagem trata singular e plural', () => {
+    assert.equal(textoContagem(0), '0 notas');
+    assert.equal(textoContagem(1), '1 nota');
+    assert.equal(textoContagem(2), '2 notas');
   });
 
   it('serve a tela com a CSP', async () => {
