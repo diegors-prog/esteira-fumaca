@@ -16,7 +16,7 @@ jobs:
       contains(github.event.comment.body, '@claude')
     concurrency: { group: esteira-obra, cancel-in-progress: false, queue: max }
     permissions: { contents: read, issues: write, pull-requests: write }
-    uses: diegors-prog/esteira/.github/workflows/esteira-ajustar.yml@c736dc8e36e0a415c2b81e6351fd6d0b6c792c15 # v0.1.0
+    uses: diegors-prog/esteira/.github/workflows/esteira-ajustar.yml@08d4123bdab4d0eb72fc4e534ed6afab6078c1cf # v0.1.0
     with: { chamador: '1' }
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}

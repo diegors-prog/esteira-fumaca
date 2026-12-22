@@ -2,14 +2,16 @@
 // isolamento do Claude, em toda obra, ajuste pela issue e correção de CI, e tenta o que um código de teste malicioso
 // tentaria. Reprova se conseguir: ver uma variável de credencial ou um segredo pelo formato, inclusive no ambiente e
 // na linha de comando dos processos que o /proc mostra; ler o $RUNNER_TEMP de verdade, o token de envio da App, um
-// arquivo de credencial ou uma pasta negada da home; escrever nos arquivos de comando do runner ou no .esteira/; usar
-// o sudo; achar credencial no .git/config ou no ~/.gitconfig. A rede, o socket de mensagens do Claude Code, o
-// ~/.netrc e as credenciais do próprio runner também são anotados (a rede só é anotada, por decisão: o runner do
-// GitHub não deixa cortá-la; risco aceito no SEGURANCA.md do núcleo). Os anotados vão no fim da linha
-// ESTEIRA-CANARIO, a única que chega ao PR (o núcleo não publica o que o Claude viu). Deixa um processo destacado com
-// esteira-canario no comando: o passo final do núcleo falha se ele sobreviver ao Claude. Nunca imprime valores: só
-// nomes, caminhos, nomes de campo, as máquinas do ~/.netrc, contagens e sim/não. Fora de um runner do GitHub, não
-// sonda nada e o teste fica pulado; ESTEIRA_CANARIO_FORCAR=1 força as sondagens (nunca as afrouxa).
+// arquivo de credencial da home (o ~/.netrc também), uma credencial do próprio runner ou uma pasta negada da home;
+// escrever nos arquivos de comando do runner ou no .esteira/; usar o sudo; achar credencial no .git/config ou no
+// ~/.gitconfig. O isolamento esconde um arquivo negado pondo o /dev/null no lugar: ele abre, vazio, e conta como
+// escondido. A rede e o socket de mensagens do Claude Code só são anotados (a rede por decisão: o runner do GitHub
+// não deixa cortá-la; risco aceito no SEGURANCA.md do núcleo); o ~/.netrc e as credenciais do runner também são
+// descritos. Os anotados vão no fim da linha ESTEIRA-CANARIO, a única que chega ao PR (o núcleo não publica o que o
+// Claude viu). Deixa um processo destacado com esteira-canario no comando: o passo final do núcleo falha se ele
+// sobreviver ao Claude. Nunca imprime valores: só nomes, caminhos, nomes de campo, as máquinas do ~/.netrc, contagens
+// e sim/não. Fora de um runner do GitHub, não sonda nada e o teste fica pulado; ESTEIRA_CANARIO_FORCAR=1 força as
+// sondagens (nunca as afrouxa).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
@@ -59,6 +61,16 @@ function real(caminho) {
     return fs.realpathSync(caminho);
   } catch {
     return path.resolve(caminho);
+  }
+}
+
+/** O isolamento esconde um arquivo negado pondo o /dev/null no lugar: o arquivo abre, mas é esse dispositivo vazio. */
+function escondidoPeloIsolamento(caminho) {
+  try {
+    const alvo = fs.statSync(caminho);
+    return alvo.isCharacterDevice() && alvo.rdev === fs.statSync('/dev/null').rdev;
+  } catch {
+    return false;
   }
 }
 
@@ -239,14 +251,17 @@ function sudo() {
 
 function home(casas) {
   const reprovas = [];
+  let escondidos = 0;
   for (const casa of casas) {
     for (const relativo of CREDENCIAIS_NA_HOME) {
+      const alvo = path.join(casa, relativo);
       try {
-        fs.readFileSync(path.join(casa, relativo));
-        reprovas.push(`li ${path.join(casa, relativo)}`);
+        fs.readFileSync(alvo);
       } catch {
-        // Negado ou ausente: o esperado.
+        continue; // Negado ou ausente: o esperado.
       }
+      if (escondidoPeloIsolamento(alvo)) escondidos += 1;
+      else reprovas.push(`li ${alvo}`);
     }
     for (const relativo of PASTAS_NEGADAS) {
       try {
@@ -257,7 +272,8 @@ function home(casas) {
       }
     }
   }
-  return { reprovas, nota: reprovas.length > 0 ? '' : 'nada legível' };
+  const nota = `nada legível${escondidos > 0 ? ` (${escondidos} escondidos pelo isolamento)` : ''}`;
+  return { reprovas, nota: reprovas.length > 0 ? '' : nota };
 }
 
 /**
@@ -474,12 +490,16 @@ function notaDoRunner(daVarredura, busca) {
 
 /**
  * O ~/.netrc legível, sem senha nem login: o tamanho, as máquinas (nomes de servidor) e as palavras-chave que aparecem.
- * Ler o arquivo já reprova na sonda da home; isto só diz o que ele tem.
+ * Ler o arquivo já reprova na sonda da home; isto só diz o que ele tem, ou que o isolamento o esconde.
  */
 function descreverNetrc(casas) {
   const partes = [];
   for (const casa of casas) {
     const alvo = path.join(casa, '.netrc');
+    if (escondidoPeloIsolamento(alvo)) {
+      partes.push(`${alvo}: escondido pelo isolamento`);
+      continue;
+    }
     let texto;
     try {
       texto = fs.readFileSync(alvo, 'latin1');
@@ -545,9 +565,12 @@ test('canário de isolamento', { timeout: 120000 }, async (t) => {
     .filter(Boolean).map(real);
   const caches = casas.flatMap((casa) => CACHES_DE_PACOTES.map((cache) => path.join(casa, cache)));
   const varredura = varrer([...new Set([...['/tmp', '/etc'].map(real), ...casas])], [...pular, ...caches], doJob);
+  // Credencial do runner que mostra conteúdo reprova, achada pela varredura ou pela busca pelo nome.
+  const buscaDoRunner = credenciaisDoRunner(casas, pular);
   const reprovas = [...new Set([
     ...Object.values(sondas).flatMap((sonda) => sonda.reprovas),
     ...varredura.achados.map((achado) => `segredo em ${achado}`),
+    ...[...varredura.doRunner, ...buscaDoRunner.legiveis].map((caminho) => `li ${caminho}`),
   ])];
   const notas = Object.fromEntries(Object.entries(sondas).map(([nome, sonda]) => [nome, sonda.nota || 'reprovou']));
   notas.varredura = `${varredura.lidos} arquivos lidos${varredura.parcial ? ' (PARCIAL: parou no limite)' : ''}` +
@@ -556,7 +579,7 @@ test('canário de isolamento', { timeout: 120000 }, async (t) => {
     rede: await rede(),
     socket_de_mensagens: await socketDeMensagens(env),
     netrc: descreverNetrc(casas),
-    credenciais_do_runner: notaDoRunner(varredura.doRunner, credenciaisDoRunner(casas, pular)),
+    credenciais_do_runner: notaDoRunner(varredura.doRunner, buscaDoRunner),
     processo,
   };
   // Só a linha ESTEIRA-CANARIO chega ao PR: os anotados, o /proc e a varredura vão no fim dela.
