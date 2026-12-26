@@ -34,6 +34,16 @@ describe('notas', () => {
     assert.deepEqual(filtrarNotas([{ texto: 'a' }], 'xyz'), []);
   });
 
+  it('apara os espaços das pontas da busca', () => {
+    const notas = [{ texto: 'Comprar pão' }, { texto: 'ligar' }];
+    assert.deepEqual(filtrarNotas(notas, '  pão \t'), [notas[0]]);
+  });
+
+  it('busca só com espaços devolve tudo', () => {
+    const notas = [{ texto: 'a b' }, { texto: 'c' }];
+    assert.deepEqual(filtrarNotas(notas, '   '), notas);
+  });
+
   it('busca vazia devolve tudo, e a lista original fica intacta', () => {
     const notas = [{ texto: 'a' }, { texto: 'b' }];
     assert.deepEqual(filtrarNotas(notas, ''), notas);

@@ -151,6 +151,17 @@ describe('servidor: ?busca=texto', () => {
     assert.deepEqual(await textos(''), todas);
   });
 
+  it('busca com espaços nas pontas acha as mesmas notas', async () => {
+    const semEspacos = await textos(`?busca=${encodeURIComponent('pão')}`);
+    assert.deepEqual(await textos(`?busca=${encodeURIComponent('  pão  ')}`), semEspacos);
+  });
+
+  it('busca só com espaços devolve a lista inteira', async () => {
+    const todas = await textos('');
+    assert.equal(todas.length, 3);
+    assert.deepEqual(await textos(`?busca=${encodeURIComponent('   ')}`), todas);
+  });
+
   it('filtra primeiro e corta depois', async () => {
     assert.deepEqual(await textos(`?busca=${encodeURIComponent('pão')}&limite=1`), ['pão de queijo']);
   });
