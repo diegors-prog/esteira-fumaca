@@ -21,3 +21,10 @@ export function criarNota(texto, { agora = () => new Date(), gerarId = () => cry
 export function ordenarNotas(notas) {
   return [...notas].sort((a, b) => b.criadaEm.localeCompare(a.criadaEm));
 }
+
+/** As notas cujo texto contém a busca, sem diferenciar maiúsculas de minúsculas; busca vazia devolve tudo. */
+export function filtrarNotas(notas, busca = '') {
+  if (!busca) return [...notas];
+  const termo = busca.toLowerCase();
+  return notas.filter((nota) => nota.texto.toLowerCase().includes(termo));
+}

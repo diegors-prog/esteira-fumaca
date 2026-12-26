@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { TAMANHO_MAXIMO, criarNota, normalizarTexto, ordenarNotas } from '../../src/notas.mjs';
+import { TAMANHO_MAXIMO, criarNota, filtrarNotas, normalizarTexto, ordenarNotas } from '../../src/notas.mjs';
 
 describe('notas', () => {
   it('tira os espaços das pontas e recusa nota vazia ou que não é texto', () => {
@@ -23,5 +23,22 @@ describe('notas', () => {
     const notas = [{ id: 'a', criadaEm: '2026-12-01T00:00:00.000Z' }, { id: 'b', criadaEm: '2026-12-02T00:00:00.000Z' }];
     assert.deepEqual(ordenarNotas(notas).map((n) => n.id), ['b', 'a']);
     assert.deepEqual(notas.map((n) => n.id), ['a', 'b']);
+  });
+
+  it('filtra pelo texto sem diferenciar maiúsculas de minúsculas', () => {
+    const notas = [{ texto: 'Comprar PÃO' }, { texto: 'ligar' }, { texto: 'pão de queijo' }];
+    assert.deepEqual(filtrarNotas(notas, 'pÃo').map((n) => n.texto), ['Comprar PÃO', 'pão de queijo']);
+  });
+
+  it('sem correspondência devolve lista vazia', () => {
+    assert.deepEqual(filtrarNotas([{ texto: 'a' }], 'xyz'), []);
+  });
+
+  it('busca vazia devolve tudo, e a lista original fica intacta', () => {
+    const notas = [{ texto: 'a' }, { texto: 'b' }];
+    assert.deepEqual(filtrarNotas(notas, ''), notas);
+    assert.deepEqual(filtrarNotas(notas, undefined), notas);
+    filtrarNotas(notas, 'a');
+    assert.equal(notas.length, 2);
   });
 });

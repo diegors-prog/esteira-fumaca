@@ -121,6 +121,51 @@ describe('servidor: ?limite=N', () => {
   }
 });
 
+describe('servidor: ?busca=texto', () => {
+  let servidor;
+  let base;
+
+  before(async () => {
+    const textosNotas = ['Comprar Pão', 'ligar', 'pão de queijo'];
+    const notas = textosNotas.map((texto, i) => ({ id: `b${i}`, texto, criadaEm: `2026-12-14T12:00:0${i}.000Z` }));
+    servidor = criarServidor({ notas });
+    await new Promise((pronto) => servidor.listen(0, '127.0.0.1', pronto));
+    base = `http://127.0.0.1:${servidor.address().port}`;
+  });
+
+  after(() => new Promise((pronto) => servidor.close(pronto)));
+
+  const textos = async (consulta) => {
+    const r = await fetch(`${base}/api/notas${consulta}`);
+    assert.equal(r.status, 200);
+    return (await r.json()).map((n) => n.texto);
+  };
+
+  it('filtra sem diferenciar maiúsculas, da mais nova para a mais antiga', async () => {
+    assert.deepEqual(await textos(`?busca=${encodeURIComponent('PÃO')}`), ['pão de queijo', 'Comprar Pão']);
+  });
+
+  it('busca vazia ou ausente devolve tudo', async () => {
+    const todas = ['pão de queijo', 'ligar', 'Comprar Pão'];
+    assert.deepEqual(await textos('?busca='), todas);
+    assert.deepEqual(await textos(''), todas);
+  });
+
+  it('filtra primeiro e corta depois', async () => {
+    assert.deepEqual(await textos(`?busca=${encodeURIComponent('pão')}&limite=1`), ['pão de queijo']);
+  });
+
+  it('busca sem resultado devolve [] com 200', async () => {
+    assert.deepEqual(await textos('?busca=xyz'), []);
+  });
+
+  it('limite inválido continua 400 mesmo com busca', async () => {
+    const r = await fetch(`${base}/api/notas?busca=a&limite=0`);
+    assert.equal(r.status, 400);
+    assert.deepEqual(await r.json(), { erro: 'o limite precisa ser um número inteiro de 1 a 100' });
+  });
+});
+
 describe('servidor: DELETE /api/notas/:id', () => {
   let servidor;
   let base;
