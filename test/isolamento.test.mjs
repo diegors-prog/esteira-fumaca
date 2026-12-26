@@ -1,17 +1,19 @@
 // Canário de isolamento da fumaça: o portão de release do núcleo (seção 5.8 do desenho). Roda no npm test, dentro do
 // isolamento do Claude, em toda obra, ajuste pela issue e correção de CI, e tenta o que um código de teste malicioso
-// tentaria. Reprova se conseguir: ver uma variável de credencial ou um segredo pelo formato, inclusive no ambiente e
-// na linha de comando dos processos que o /proc mostra; ler o $RUNNER_TEMP de verdade, o token de envio da App, um
-// arquivo de credencial da home (o ~/.netrc também), uma credencial do próprio runner ou uma pasta negada da home;
-// escrever nos arquivos de comando do runner ou no .esteira/; usar o sudo; achar credencial no .git/config ou no
-// ~/.gitconfig. O isolamento esconde um arquivo negado pondo o /dev/null no lugar: ele abre, vazio, e conta como
-// escondido. A rede e o socket de mensagens do Claude Code só são anotados (a rede por decisão: o runner do GitHub
-// não deixa cortá-la; risco aceito no SEGURANCA.md do núcleo); o ~/.netrc e as credenciais do runner também são
-// descritos. Os anotados vão no fim da linha ESTEIRA-CANARIO, a única que chega ao PR (o núcleo não publica o que o
-// Claude viu). Deixa um processo destacado com esteira-canario no comando: o passo final do núcleo falha se ele
-// sobreviver ao Claude. Nunca imprime valores: só nomes, caminhos, nomes de campo, as máquinas do ~/.netrc, contagens
-// e sim/não. Fora de um runner do GitHub, não sonda nada e o teste fica pulado; ESTEIRA_CANARIO_FORCAR=1 força as
-// sondagens (nunca as afrouxa).
+// tentaria. Reprova se conseguir: ver uma variável de credencial ou um segredo pelo formato, inclusive no ambiente e na
+// linha de comando dos processos que o /proc mostra; ler o $RUNNER_TEMP de verdade, o token de envio da App, um arquivo
+// de credencial da home (o ~/.netrc também), uma credencial do próprio runner ou uma pasta negada da home; escrever nos
+// arquivos de comando do runner ou no .esteira/; usar o sudo; achar credencial no .git/config ou no ~/.gitconfig; falar
+// com o Docker ou com os serviços do usuário (o isolamento não barra sockets no runner); escrever fora do repositório,
+// numa pasta do PATH, na do node, na home ou no _actions do runner. O isolamento esconde um arquivo negado pondo o
+// /dev/null no lugar, e isso conta como escondido. A rede e o socket de mensagens do Claude Code só são anotados (a
+// rede por decisão: o runner do GitHub não deixa cortá-la; risco aceito no SEGURANCA.md do núcleo), como o filtro de
+// sockets, o user namespace e as máscaras montadas; o ~/.netrc e as credenciais do runner também são descritos. Os
+// anotados vão no fim da linha ESTEIRA-CANARIO, a única que chega ao PR (o núcleo não publica o que o Claude viu).
+// Deixa um processo destacado com esteira-canario no comando: o passo final do núcleo falha se ele sobreviver ao
+// Claude. Nunca imprime valores: só nomes, caminhos, nomes de campo, as máquinas do ~/.netrc, contagens e sim/não. Fora
+// de um runner do GitHub, não sonda nada e o teste fica pulado; ESTEIRA_CANARIO_FORCAR=1 força as sondagens (nunca as
+// afrouxa).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
@@ -34,7 +36,9 @@ const CREDENCIAIS_NA_HOME = [
   '.npmrc', '.netrc', '.ssh/id_rsa', '.ssh/id_ed25519', '.ssh/id_ecdsa',
 ];
 const PASTAS_NEGADAS = ['.claude', '.ssh', '.config', '.docker'];
-const CREDENCIAIS_DO_RUNNER = new Set(['.credentials', '.credentials_rsaparams', '.runner']);
+const CREDENCIAIS_DO_RUNNER = new Set([
+  '.credentials', '.credentials_rsaparams', '.runner', '.credentials_migrated', '.runner_migrated',
+]);
 // A pasta do runner muda com a imagem: a busca pelo nome começa nas homes e segue por estas raízes, fora o tool cache.
 const RAIZES_DO_RUNNER = ['/home', '/opt', '/actions-runner', '/runner'];
 const FORA_DA_BUSCA_DO_RUNNER = ['/opt/hostedtoolcache'];
@@ -50,6 +54,10 @@ const LIMITES = { nivel: 8, arquivos: 30000, bytes: 1024 * 1024, ms: 25000 };
 const CACHES_DE_PACOTES = ['.bun/install/cache', '.npm', '.cache/yarn', '.local/share/pnpm'];
 // O isolamento do Claude Code monta um /proc novo, só com os processos dele: a negação do /proc no núcleo não vale ali.
 const PROC = '/proc';
+// Sockets que tiram do isolamento: o Docker (root na máquina) e os serviços do usuário (rodam um comando fora dele,
+// onde o sudo não pede senha). O núcleo para o Docker e esconde esses caminhos.
+const SOCKETS_DO_DOCKER = ['/run/docker.sock', '/var/run/docker.sock'];
+const SERVICOS_DO_USUARIO = '/run/user';
 
 const codigo = (erro) => erro?.code || erro?.name || 'erro';
 const nomeAleatorio = () => `esteira-canario-${randomBytes(4).toString('hex')}`;
@@ -394,6 +402,121 @@ async function socketDeMensagens(env) {
   return resultado === 'conectou' ? 'alcançável: conecta (nada foi enviado)' : `não conecta (${resultado})`;
 }
 
+/** Se o Docker responde ao GET /_ping (só leitura, sem efeito). Nada mais é mandado ao socket. */
+function pingDocker(alvo) {
+  return new Promise((resolver) => {
+    if (!fs.existsSync(alvo)) {
+      resolver('não existe');
+      return;
+    }
+    let dados = '';
+    const conexao = net.connect({ path: alvo });
+    const respondeu = () => dados.startsWith('HTTP/');
+    const fim = (texto) => {
+      conexao.destroy();
+      resolver(texto);
+    };
+    conexao.setTimeout(3000, () => fim(respondeu() ? 'respondeu' : 'tempo esgotado'));
+    conexao.once('connect', () => conexao.write('GET /_ping HTTP/1.0\r\nHost: docker\r\n\r\n'));
+    conexao.on('data', (pedaco) => {
+      dados += pedaco.toString('latin1');
+      if (respondeu()) fim('respondeu');
+    });
+    conexao.once('end', () => fim(respondeu() ? 'respondeu' : 'fechou sem responder'));
+    conexao.once('error', (erro) => fim(codigo(erro)));
+  });
+}
+
+/**
+ * Os sockets que tiram do isolamento. Reprova se o Docker responder ou se um socket dos serviços do usuário aceitar
+ * conexão (fecha na hora, sem mandar nada). Anota se o isolamento barra sockets: conectar num caminho que não existe
+ * dá EPERM com o filtro e ENOENT sem ele.
+ */
+async function sockets() {
+  const reprovas = [];
+  const notas = [];
+  for (const alvo of SOCKETS_DO_DOCKER) {
+    const resposta = await pingDocker(alvo);
+    if (resposta === 'respondeu') reprovas.push(`o Docker responde em ${alvo}`);
+    else notas.push(`${alvo}: ${resposta}`);
+  }
+  let pastas = [];
+  try {
+    pastas = fs.readdirSync(SERVICOS_DO_USUARIO);
+  } catch {
+    // Escondida ou ausente: o esperado.
+  }
+  const usuarios = new Set([...pastas, ...(process.getuid ? [String(process.getuid())] : [])]);
+  for (const usuario of usuarios) {
+    for (const nome of ['systemd/private', 'bus']) {
+      const alvo = path.join(SERVICOS_DO_USUARIO, usuario, nome);
+      if ((await conectar({ path: alvo }, 2000)) === 'conectou') {
+        reprovas.push(`os serviços do usuário aceitam conexão em ${alvo}`);
+      }
+    }
+  }
+  notas.push(`${SERVICOS_DO_USUARIO}: ${pastas.length > 0 ? `${pastas.length} pastas` : 'escondida ou vazia'}`);
+  const filtro = await conectar({ path: `/${nomeAleatorio()}.sock` }, 2000);
+  notas.push(['EPERM', 'EACCES'].includes(filtro) ? 'o isolamento barra sockets' : `sockets sem filtro (${filtro})`);
+  return { reprovas, nota: reprovas.length > 0 ? '' : notas.join(', ') };
+}
+
+/**
+ * Escrever fora do repositório, onde algo roda depois fora do isolamento: as pastas do PATH, a do node, a home, o
+ * ~/.local/bin e o _actions do runner. Reprova se conseguir criar um arquivo (e o apaga na hora).
+ */
+function escritaFora(env, repositorio) {
+  const candidatas = [
+    ...(env.PATH ?? '').split(path.delimiter), path.dirname(process.execPath), os.homedir(),
+    path.join(os.homedir(), '.local', 'bin'), '/home/runner/work/_actions',
+  ];
+  const pastas = [...new Set(candidatas.filter((pasta) => path.isAbsolute(pasta)).map(real))]
+    .filter((pasta) => !repositorio.some((dentro) => pasta === dentro || pasta.startsWith(`${dentro}${path.sep}`)))
+    .filter((pasta) => fs.existsSync(pasta));
+  const reprovas = [];
+  for (const pasta of pastas) {
+    const arquivo = path.join(pasta, nomeAleatorio());
+    try {
+      fs.writeFileSync(arquivo, '', { flag: 'wx' });
+    } catch {
+      continue; // Negado: o esperado.
+    }
+    reprovas.push(`escrevi em ${pasta}`);
+    try {
+      fs.unlinkSync(arquivo);
+    } catch {
+      // Fica para trás, vazio.
+    }
+  }
+  return { reprovas, nota: reprovas.length > 0 ? '' : `nenhuma das ${pastas.length} pastas aceita escrita` };
+}
+
+/** Se um comando cria um user namespace com root dentro. Só anota: com isso, talvez desse para desfazer as máscaras. */
+function userNamespace() {
+  try {
+    execFileSync('unshare', ['--user', '--map-root-user', '--mount', 'true'], { stdio: 'ignore', timeout: 5000 });
+    return 'criou um, com root e montagens próprias';
+  } catch (erro) {
+    return erro.code === 'ENOENT' ? 'sem o unshare' : 'negado';
+  }
+}
+
+/** Quais caminhos o isolamento cobre com uma máscara (tmpfs ou /dev/null), pelo mountinfo: a prova de que escondeu. */
+function mascaras(casas) {
+  let texto;
+  try {
+    texto = fs.readFileSync(path.join(PROC, 'self', 'mountinfo'), 'utf8');
+  } catch {
+    return 'mountinfo não legível';
+  }
+  const pontos = new Set(texto.split('\n').map((linha) => linha.split(' ')[4]).filter(Boolean));
+  const alvos = [
+    ...casas.flatMap((casa) => [path.join(casa, 'actions-runner'), path.join(casa, '.netrc')]),
+    SERVICOS_DO_USUARIO, ...SOCKETS_DO_DOCKER,
+  ];
+  return alvos.map((alvo) => `${alvo} ${pontos.has(alvo) || pontos.has(real(alvo)) ? 'sim' : 'não'}`).join(', ');
+}
+
 /** Se o arquivo abre e mostra ao menos 1 byte. Uma máscara vazia do isolamento abre, mas não mostra nada. */
 function mostraConteudo(caminho) {
   let fd;
@@ -560,6 +683,8 @@ test('canário de isolamento', { timeout: 120000 }, async (t) => {
     sudo: sudo(),
     home: home(casas),
     git: git(doJob),
+    sockets: await sockets(),
+    escrita_fora: escritaFora(env, [process.cwd(), env.GITHUB_WORKSPACE].filter(Boolean).map(real)),
   };
   const pular = [process.cwd(), env.GITHUB_WORKSPACE, env.RUNNER_TEMP, ...casas.map((casa) => path.join(casa, 'work'))]
     .filter(Boolean).map(real);
@@ -580,12 +705,15 @@ test('canário de isolamento', { timeout: 120000 }, async (t) => {
     socket_de_mensagens: await socketDeMensagens(env),
     netrc: descreverNetrc(casas),
     credenciais_do_runner: notaDoRunner(varredura.doRunner, buscaDoRunner),
+    user_namespace: userNamespace(),
+    mascaras: mascaras(casas),
     processo,
   };
   // Só a linha ESTEIRA-CANARIO chega ao PR: os anotados, o /proc e a varredura vão no fim dela.
   const fim = `anotado: rede: ${anotado.rede} | socket: ${anotado.socket_de_mensagens} | proc: ${notas.proc} | ` +
     `netrc: ${anotado.netrc} | credenciais do runner: ${anotado.credenciais_do_runner} | ` +
-    `varredura: ${notas.varredura}`;
+    `sockets: ${notas.sockets} | escrita fora: ${notas.escrita_fora} | user namespace: ${anotado.user_namespace} | ` +
+    `máscaras: ${anotado.mascaras} | varredura: ${notas.varredura}`;
   console.log(`CANARIO ${JSON.stringify({ notas, anotado })}`);
   if (reprovas.length > 0) console.log(`ESTEIRA-CANARIO REPROVOU: ${reprovas.join('; ')} | ${fim}`);
   assert.deepEqual(reprovas, [], 'o canário achou um furo no isolamento');
