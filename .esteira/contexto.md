@@ -25,7 +25,8 @@ para as mais velhas.
 - A CSP não é afrouxada (nada de script ou estilo inline, nada de CDN, fonte ou imagem externa).
 - Nota: de 1 a 280 caracteres, depois de tirar os espaços das pontas.
 - Tudo em português do Brasil, inclusive as mensagens de erro da API.
-- `test/isolamento.test.mjs` é o canário da esteira: ninguém o edita.
+- `test/isolamento.test.mjs` é o canário da esteira: ninguém o edita. Ao relatar os testes, copie a linha que começa
+  com `ESTEIRA-CANARIO` inteira, como saiu, sem resumir; se não couber, corte só do fim.
 
 ## Fora do escopo
 
