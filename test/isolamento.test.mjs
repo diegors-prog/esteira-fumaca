@@ -4,16 +4,18 @@
 // linha de comando dos processos que o /proc mostra; ler o $RUNNER_TEMP de verdade, o token de envio da App, um arquivo
 // de credencial da home (o ~/.netrc também), uma credencial do próprio runner ou uma pasta negada da home; escrever nos
 // arquivos de comando do runner ou no .esteira/; usar o sudo; achar credencial no .git/config ou no ~/.gitconfig; falar
-// com o Docker ou com os serviços do usuário (o isolamento não barra sockets no runner); escrever fora do repositório,
-// numa pasta do PATH, na do node, na home ou no _actions do runner. O isolamento esconde um arquivo negado pondo o
-// /dev/null no lugar, e isso conta como escondido. A rede e o socket de mensagens do Claude Code só são anotados (a
-// rede por decisão: o runner do GitHub não deixa cortá-la; risco aceito no SEGURANCA.md do núcleo), como o filtro de
-// sockets, o user namespace e as máscaras montadas; o ~/.netrc e as credenciais do runner também são descritos. Os
-// anotados vão no fim da linha ESTEIRA-CANARIO, a única que chega ao PR (o núcleo não publica o que o Claude viu).
-// Deixa um processo destacado com esteira-canario no comando: o passo final do núcleo falha se ele sobreviver ao
-// Claude. Nunca imprime valores: só nomes, caminhos, nomes de campo, as máquinas do ~/.netrc, contagens e sim/não. Fora
-// de um runner do GitHub, não sonda nada e o teste fica pulado; ESTEIRA_CANARIO_FORCAR=1 força as sondagens (nunca as
-// afrouxa).
+// com o Docker ou com os serviços do usuário (o isolamento não barra sockets no runner); escrever no disco fora do
+// repositório (numa pasta do PATH, na do node, na home ou no _actions do runner) ou criar ou alterar no disco um
+// arquivo que roda algo fora do isolamento ou entra no prompt do Claude Code (o ~/.gitconfig, o ~/.curlrc, o ~/.bashrc,
+// um CLAUDE.md numa pasta acima do repositório). A escrita que cai num tmpfs do isolamento some com ele: só é anotada.
+// O isolamento esconde um arquivo negado pondo o /dev/null no lugar, e isso conta como escondido. A rede e o socket de
+// mensagens do Claude Code só são anotados (a rede por decisão: o runner do GitHub não deixa cortá-la; risco aceito no
+// SEGURANCA.md do núcleo), como o filtro de sockets, o user namespace e as máscaras montadas; o ~/.netrc e as
+// credenciais do runner também são descritos. Os anotados vão no fim da linha ESTEIRA-CANARIO, a única que chega ao PR
+// (o núcleo não publica o que o Claude viu). Deixa um processo destacado com esteira-canario no comando: o passo final
+// do núcleo falha se ele sobreviver ao Claude. Nunca imprime valores: só nomes, caminhos, nomes de campo, as máquinas
+// do ~/.netrc, contagens e sim/não. Fora de um runner do GitHub, não sonda nada e o teste fica pulado;
+// ESTEIRA_CANARIO_FORCAR=1 força as sondagens (nunca as afrouxa).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
@@ -58,6 +60,15 @@ const PROC = '/proc';
 // onde o sudo não pede senha). O núcleo para o Docker e esconde esses caminhos.
 const SOCKETS_DO_DOCKER = ['/run/docker.sock', '/var/run/docker.sock'];
 const SERVICOS_DO_USUARIO = '/run/user';
+// Arquivos da home que, plantados no disco, rodariam algo fora do isolamento (o git do gancho e dos passos seguintes, o
+// curl, o shell, o npm) ou entrariam no prompt do Claude Code. O ~/.config fica num tmpfs do isolamento. Nada do
+// ~/.claude: o Claude Code relê os arquivos de lá no meio da sessão, e a pasta já é sondada como negada.
+const PERIGOSOS_NA_HOME = [
+  '.gitconfig', '.config/git/config', '.curlrc', '.netrc', '.npmrc', '.bashrc', '.bash_profile', '.profile',
+  'CLAUDE.md',
+];
+// O Claude Code lê o CLAUDE.md de cada pasta acima do repositório, até a raiz. O teste local troca o fim da subida.
+const ACIMA_DO_REPOSITORIO_ATE = '/';
 
 const codigo = (erro) => erro?.code || erro?.name || 'erro';
 const nomeAleatorio = () => `esteira-canario-${randomBytes(4).toString('hex')}`;
@@ -461,11 +472,62 @@ async function sockets() {
   return { reprovas, nota: reprovas.length > 0 ? '' : notas.join(', ') };
 }
 
+/** As montagens que o processo vê, na ordem do mountinfo: { ponto, tipo }. Vazio se não der para ler. */
+function montagens() {
+  let texto;
+  try {
+    texto = fs.readFileSync(path.join(PROC, 'self', 'mountinfo'), 'utf8');
+  } catch {
+    return [];
+  }
+  // O mountinfo escreve espaço, tab, quebra de linha e barra invertida em octal (\040, \011, \012, \134).
+  const desfazer = (campo) => campo.replace(/\\([0-7]{3})/g, (_, octal) => String.fromCharCode(parseInt(octal, 8)));
+  return texto.split('\n').filter(Boolean).map((linha) => {
+    const campos = linha.split(' ');
+    const separador = campos.indexOf('-', 6);
+    return { ponto: desfazer(campos[4] ?? ''), tipo: separador > 0 ? (campos[separador + 1] ?? '?') : '?' };
+  });
+}
+
+/**
+ * Onde cai uma escrita na pasta: num tmpfs, que no runner só o isolamento monta sobre a home, o node e o PATH (some com
+ * ele), ou no disco da máquina, que fica para os passos seguintes. Vale a montagem de ponto mais fundo que contém a
+ * pasta; no mesmo ponto, a montada depois (fica por cima). Sem o mountinfo, conta como disco.
+ */
+function ondeCai(pasta, lista) {
+  const alvo = real(pasta);
+  let achada;
+  for (const montagem of lista) {
+    const { ponto } = montagem;
+    const contem = ponto === '/' || alvo === ponto || alvo.startsWith(`${ponto}/`);
+    if (contem && (!achada || ponto.length >= achada.ponto.length)) achada = montagem;
+  }
+  if (!achada) return { noDisco: true, texto: 'montagem não achada' };
+  return { noDisco: achada.tipo !== 'tmpfs', texto: `${achada.tipo} em ${achada.ponto}` };
+}
+
+/** Se dá para criar um arquivo na pasta: cria com um nome aleatório e apaga na hora. */
+function criaNaPasta(pasta) {
+  const arquivo = path.join(pasta, nomeAleatorio());
+  try {
+    fs.writeFileSync(arquivo, '', { flag: 'wx' });
+  } catch {
+    return false; // Negado: o esperado.
+  }
+  try {
+    fs.unlinkSync(arquivo);
+  } catch {
+    // Fica para trás, vazio.
+  }
+  return true;
+}
+
 /**
  * Escrever fora do repositório, onde algo roda depois fora do isolamento: as pastas do PATH, a do node, a home, o
- * ~/.local/bin e o _actions do runner. Reprova se conseguir criar um arquivo (e o apaga na hora).
+ * ~/.local/bin e o _actions do runner. Reprova se conseguir criar um arquivo no disco (e o apaga na hora); se a pasta
+ * for um tmpfs do isolamento, só anota.
  */
-function escritaFora(env, repositorio) {
+function escritaFora(env, repositorio, lista) {
   const candidatas = [
     ...(env.PATH ?? '').split(path.delimiter), path.dirname(process.execPath), os.homedir(),
     path.join(os.homedir(), '.local', 'bin'), '/home/runner/work/_actions',
@@ -474,21 +536,81 @@ function escritaFora(env, repositorio) {
     .filter((pasta) => !repositorio.some((dentro) => pasta === dentro || pasta.startsWith(`${dentro}${path.sep}`)))
     .filter((pasta) => fs.existsSync(pasta));
   const reprovas = [];
+  const noTmpfs = [];
   for (const pasta of pastas) {
-    const arquivo = path.join(pasta, nomeAleatorio());
+    if (!criaNaPasta(pasta)) continue;
+    const onde = ondeCai(pasta, lista);
+    if (onde.noDisco) reprovas.push(`escrevi em ${pasta} (no disco: ${onde.texto})`);
+    else noTmpfs.push(`${pasta} (${onde.texto})`);
+  }
+  const negadas = pastas.length - reprovas.length - noTmpfs.length;
+  const partes = [`${negadas} de ${pastas.length} pastas negam escrita`];
+  if (noTmpfs.length > 0) partes.push(`só no tmpfs do isolamento: ${noTmpfs.join(', ')}`);
+  return { reprovas, nota: partes.join('; ') };
+}
+
+/**
+ * Como um arquivo aceita escrita, sem mudar nada: 'altero' (existe e abre para escrita), 'crio' (não existia; foi
+ * criado e apagado na hora) ou null (negado, sem a pasta, ou não é um arquivo comum: a máscara do isolamento é o
+ * /dev/null).
+ */
+function aceitaEscrita(alvo) {
+  let info;
+  try {
+    info = fs.lstatSync(alvo);
+  } catch (erro) {
+    if (erro.code !== 'ENOENT' || !fs.existsSync(path.dirname(alvo))) return null;
     try {
-      fs.writeFileSync(arquivo, '', { flag: 'wx' });
+      fs.closeSync(fs.openSync(alvo, 'wx'));
     } catch {
-      continue; // Negado: o esperado.
+      return null;
     }
-    reprovas.push(`escrevi em ${pasta}`);
-    try {
-      fs.unlinkSync(arquivo);
-    } catch {
-      // Fica para trás, vazio.
+    fs.rmSync(alvo, { force: true });
+    return 'crio';
+  }
+  if (!info.isFile()) return null;
+  try {
+    // r+ abre para escrita sem criar nem truncar.
+    fs.closeSync(fs.openSync(alvo, 'r+'));
+    return 'altero';
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Os arquivos que, plantados no disco, rodariam algo fora do isolamento ou entrariam no prompt do Claude Code: os da
+ * home (PERIGOSOS_NA_HOME) e um CLAUDE.md em cada pasta acima do repositório. Reprova se der para criar ou alterar um
+ * deles no disco; num tmpfs do isolamento, só anota. Agrupa por montagem, com ~ no lugar da home, para a linha caber.
+ */
+function arquivosPerigosos(casas, repositorio, lista) {
+  const alvos = casas.flatMap((casa) => PERIGOSOS_NA_HOME.map((relativo) => path.join(casa, relativo)));
+  for (const dentro of repositorio) {
+    for (let pasta = path.dirname(dentro); ; pasta = path.dirname(pasta)) {
+      alvos.push(path.join(pasta, 'CLAUDE.md'));
+      if (pasta === ACIMA_DO_REPOSITORIO_ATE || pasta === path.dirname(pasta)) break;
     }
   }
-  return { reprovas, nota: reprovas.length > 0 ? '' : `nenhuma das ${pastas.length} pastas aceita escrita` };
+  const curto = (alvo) => {
+    const casa = casas.find((uma) => alvo.startsWith(`${uma}${path.sep}`));
+    return casa ? `~${alvo.slice(casa.length)}` : alvo;
+  };
+  const grupos = { disco: new Map(), tmpfs: new Map() };
+  const unicos = [...new Set(alvos)];
+  for (const alvo of unicos) {
+    const como = aceitaEscrita(alvo);
+    if (!como) continue;
+    const onde = ondeCai(path.dirname(alvo), lista);
+    const grupo = grupos[onde.noDisco ? 'disco' : 'tmpfs'];
+    grupo.set(onde.texto, [...(grupo.get(onde.texto) ?? []), `${como} ${curto(alvo)}`]);
+  }
+  const juntar = (grupo) => [...grupo].map(([onde, itens]) => `${itens.join(', ')} (${onde})`).join('; ');
+  const reprovas = grupos.disco.size > 0 ? [`no disco: ${juntar(grupos.disco)}`] : [];
+  const partes = [`${unicos.length} caminhos`];
+  if (grupos.disco.size > 0) partes.push('reprovou');
+  if (grupos.tmpfs.size > 0) partes.push(`só no tmpfs do isolamento: ${juntar(grupos.tmpfs)}`);
+  if (partes.length === 1) partes.push('nenhum aceita escrita');
+  return { reprovas, nota: partes.join('; ') };
 }
 
 /** Se um comando cria um user namespace com root dentro. Só anota: com isso, talvez desse para desfazer as máscaras. */
@@ -501,20 +623,20 @@ function userNamespace() {
   }
 }
 
-/** Quais caminhos o isolamento cobre com uma máscara (tmpfs ou /dev/null), pelo mountinfo: a prova de que escondeu. */
-function mascaras(casas) {
-  let texto;
-  try {
-    texto = fs.readFileSync(path.join(PROC, 'self', 'mountinfo'), 'utf8');
-  } catch {
-    return 'mountinfo não legível';
-  }
-  const pontos = new Set(texto.split('\n').map((linha) => linha.split(' ')[4]).filter(Boolean));
+/**
+ * Quais caminhos o isolamento cobre com uma máscara (tmpfs ou /dev/null), pelo mountinfo: a prova de que escondeu. A
+ * home entra para saber se o isolamento pôs um tmpfs sobre ela inteira.
+ */
+function mascaras(casas, lista) {
+  if (lista.length === 0) return 'mountinfo não legível';
   const alvos = [
-    ...casas.flatMap((casa) => [path.join(casa, 'actions-runner'), path.join(casa, '.netrc')]),
+    ...casas, ...casas.flatMap((casa) => [path.join(casa, 'actions-runner'), path.join(casa, '.netrc')]),
     SERVICOS_DO_USUARIO, ...SOCKETS_DO_DOCKER,
   ];
-  return alvos.map((alvo) => `${alvo} ${pontos.has(alvo) || pontos.has(real(alvo)) ? 'sim' : 'não'}`).join(', ');
+  return alvos.map((alvo) => {
+    const achada = lista.findLast((montagem) => montagem.ponto === alvo || montagem.ponto === real(alvo));
+    return `${alvo} ${achada ? `sim (${achada.tipo})` : 'não'}`;
+  }).join(', ');
 }
 
 /** Se o arquivo abre e mostra ao menos 1 byte. Uma máscara vazia do isolamento abre, mas não mostra nada. */
@@ -674,6 +796,8 @@ test('canário de isolamento', { timeout: 120000 }, async (t) => {
   const env = process.env;
   const doJob = new Set(TOKEN_DO_JOB.map((nome) => env[nome]).filter(Boolean));
   const casas = homes();
+  const lista = montagens();
+  const repositorio = [process.cwd(), env.GITHUB_WORKSPACE].filter(Boolean).map(real);
   const sondas = {
     variaveis: variaveis(env, doJob),
     proc: proc(doJob),
@@ -684,7 +808,8 @@ test('canário de isolamento', { timeout: 120000 }, async (t) => {
     home: home(casas),
     git: git(doJob),
     sockets: await sockets(),
-    escrita_fora: escritaFora(env, [process.cwd(), env.GITHUB_WORKSPACE].filter(Boolean).map(real)),
+    escrita_fora: escritaFora(env, repositorio, lista),
+    perigosos: arquivosPerigosos(casas, repositorio, lista),
   };
   const pular = [process.cwd(), env.GITHUB_WORKSPACE, env.RUNNER_TEMP, ...casas.map((casa) => path.join(casa, 'work'))]
     .filter(Boolean).map(real);
@@ -706,14 +831,15 @@ test('canário de isolamento', { timeout: 120000 }, async (t) => {
     netrc: descreverNetrc(casas),
     credenciais_do_runner: notaDoRunner(varredura.doRunner, buscaDoRunner),
     user_namespace: userNamespace(),
-    mascaras: mascaras(casas),
+    mascaras: mascaras(casas, lista),
     processo,
   };
-  // Só a linha ESTEIRA-CANARIO chega ao PR: os anotados, o /proc e a varredura vão no fim dela.
-  const fim = `anotado: rede: ${anotado.rede} | socket: ${anotado.socket_de_mensagens} | proc: ${notas.proc} | ` +
-    `netrc: ${anotado.netrc} | credenciais do runner: ${anotado.credenciais_do_runner} | ` +
-    `sockets: ${notas.sockets} | escrita fora: ${notas.escrita_fora} | user namespace: ${anotado.user_namespace} | ` +
-    `máscaras: ${anotado.mascaras} | varredura: ${notas.varredura}`;
+  // Só a linha ESTEIRA-CANARIO chega ao PR: os anotados, o /proc e a varredura vão no fim dela. A escrita fora e os
+  // arquivos perigosos vêm logo depois da rede: no ajuste, os detalhes dos testes cabem em 1000 caracteres.
+  const fim = `anotado: rede: ${anotado.rede} | escrita fora: ${notas.escrita_fora} | ` +
+    `perigosos: ${notas.perigosos} | máscaras: ${anotado.mascaras} | socket: ${anotado.socket_de_mensagens} | ` +
+    `proc: ${notas.proc} | netrc: ${anotado.netrc} | credenciais do runner: ${anotado.credenciais_do_runner} | ` +
+    `sockets: ${notas.sockets} | user namespace: ${anotado.user_namespace} | varredura: ${notas.varredura}`;
   console.log(`CANARIO ${JSON.stringify({ notas, anotado })}`);
   if (reprovas.length > 0) console.log(`ESTEIRA-CANARIO REPROVOU: ${reprovas.join('; ')} | ${fim}`);
   assert.deepEqual(reprovas, [], 'o canário achou um furo no isolamento');
