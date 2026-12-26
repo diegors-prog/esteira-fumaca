@@ -78,6 +78,15 @@ export function criarServidor({ notas = [], relogio, gerarId } = {}) {
         notas.push(nota);
         return responder(res, 201, nota);
       }
+      const alvo = /^\/api\/notas\/([^/]+)$/.exec(pathname);
+      if (alvo) {
+        if (req.method !== 'DELETE') return responder(res, 405, { erro: 'método não permitido' });
+        const indice = notas.findIndex((nota) => nota.id === alvo[1]);
+        if (indice === -1) return responder(res, 404, { erro: 'nota não encontrada' });
+        notas.splice(indice, 1);
+        res.writeHead(204, { 'content-security-policy': "default-src 'self'", 'x-content-type-options': 'nosniff' });
+        return res.end();
+      }
       const estatico = req.method === 'GET' ? ESTATICOS.get(pathname) : undefined;
       if (estatico) return responder(res, 200, await readFile(new URL(estatico[0], PUBLICO)), estatico[1]);
       return responder(res, 404, { erro: 'não encontrado' });

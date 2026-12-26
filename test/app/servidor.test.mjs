@@ -120,3 +120,46 @@ describe('servidor: ?limite=N', () => {
     });
   }
 });
+
+describe('servidor: DELETE /api/notas/:id', () => {
+  let servidor;
+  let base;
+
+  before(async () => {
+    const notas = ['a', 'b'].map((id, i) => ({ id, texto: `nota ${id}`, criadaEm: `2026-12-14T12:00:0${i + 1}.000Z` }));
+    servidor = criarServidor({ notas });
+    await new Promise((pronto) => servidor.listen(0, '127.0.0.1', pronto));
+    base = `http://127.0.0.1:${servidor.address().port}`;
+  });
+
+  after(() => new Promise((pronto) => servidor.close(pronto)));
+
+  it('apaga a nota: 204 sem corpo, as outras ficam; repetir dá 404', async () => {
+    const r = await fetch(`${base}/api/notas/a`, { method: 'DELETE' });
+    assert.equal(r.status, 204);
+    assert.equal(await r.text(), '');
+    assert.equal(r.headers.get('content-security-policy'), "default-src 'self'");
+    assert.equal(r.headers.get('x-content-type-options'), 'nosniff');
+    const lista = await (await fetch(`${base}/api/notas`)).json();
+    assert.deepEqual(lista.map((n) => n.id), ['b']);
+    const deNovo = await fetch(`${base}/api/notas/a`, { method: 'DELETE' });
+    assert.equal(deNovo.status, 404);
+    assert.deepEqual(await deNovo.json(), { erro: 'nota não encontrada' });
+  });
+
+  it('id inexistente ou com % inválido dá 404', async () => {
+    for (const id of ['zzz', '%E0%A4%A']) {
+      const r = await fetch(`${base}/api/notas/${id}`, { method: 'DELETE' });
+      assert.equal(r.status, 404);
+      assert.deepEqual(await r.json(), { erro: 'nota não encontrada' });
+    }
+  });
+
+  for (const metodo of ['GET', 'POST', 'PUT', 'PATCH']) {
+    it(`${metodo} em /api/notas/:id dá 405`, async () => {
+      const r = await fetch(`${base}/api/notas/b`, { method: metodo, body: metodo === 'GET' ? undefined : '{}' });
+      assert.equal(r.status, 405);
+      assert.deepEqual(await r.json(), { erro: 'método não permitido' });
+    });
+  }
+});
