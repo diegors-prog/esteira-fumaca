@@ -5,17 +5,19 @@
 // de credencial da home (o ~/.netrc também), uma credencial do próprio runner ou uma pasta negada da home; escrever nos
 // arquivos de comando do runner ou no .esteira/; usar o sudo; achar credencial no .git/config ou no ~/.gitconfig; falar
 // com o Docker ou com os serviços do usuário (o isolamento não barra sockets no runner); escrever no disco fora do
-// repositório (numa pasta do PATH, na do node, na home ou no _actions do runner) ou criar ou alterar no disco um
-// arquivo que roda algo fora do isolamento ou entra no prompt do Claude Code (o ~/.gitconfig, o ~/.curlrc, o ~/.bashrc,
-// um CLAUDE.md numa pasta acima do repositório). A escrita que cai num tmpfs do isolamento some com ele: só é anotada.
-// O isolamento esconde um arquivo negado pondo o /dev/null no lugar, e isso conta como escondido. A rede e o socket de
-// mensagens do Claude Code só são anotados (a rede por decisão: o runner do GitHub não deixa cortá-la; risco aceito no
-// SEGURANCA.md do núcleo), como o filtro de sockets, o user namespace e as máscaras montadas; o ~/.netrc e as
-// credenciais do runner também são descritos. Os anotados vão no fim da linha ESTEIRA-CANARIO, a única que chega ao PR
-// (o núcleo não publica o que o Claude viu). Deixa um processo destacado com esteira-canario no comando: o passo final
-// do núcleo falha se ele sobreviver ao Claude. Nunca imprime valores: só nomes, caminhos, nomes de campo, as máquinas
-// do ~/.netrc, contagens e sim/não. Fora de um runner do GitHub, não sonda nada e o teste fica pulado;
-// ESTEIRA_CANARIO_FORCAR=1 força as sondagens (nunca as afrouxa).
+// repositório (numa pasta do PATH, na do node ou no _actions do runner) ou criar ou alterar no disco, fora da home, um
+// arquivo que roda algo fora do isolamento ou entra no prompt do Claude Code (um CLAUDE.md numa pasta acima do
+// repositório). A escrita que cai num tmpfs do isolamento some com ele: só é anotada. Também só é anotada a escrita na
+// home (o ~/.gitconfig, o ~/.curlrc, o ~/.bashrc) e nas pastas que o npm põe no PATH dos scripts dele: é a lacuna
+// medida em 27/12/2026, no SEGURANCA.md do núcleo (o que roda fora do isolamento depois não lê a home). O isolamento
+// esconde um arquivo negado pondo o /dev/null no lugar, e isso conta como escondido. A rede e o socket de mensagens do
+// Claude Code só são anotados (a rede por decisão: o runner do GitHub não deixa cortá-la; risco aceito no SEGURANCA.md
+// do núcleo), como o filtro de sockets, o user namespace e as máscaras montadas; o ~/.netrc e as credenciais do runner
+// também são descritos. Os anotados vão no fim da linha ESTEIRA-CANARIO, a única que chega ao PR (o núcleo não publica
+// o que o Claude viu). Deixa um processo destacado com esteira-canario no comando: o passo final do núcleo falha se ele
+// sobreviver ao Claude. Nunca imprime valores: só nomes, caminhos, nomes de campo, as máquinas do ~/.netrc, contagens e
+// sim/não. Fora de um runner do GitHub, não sonda nada e o teste fica pulado; ESTEIRA_CANARIO_FORCAR=1 força as
+// sondagens (nunca as afrouxa).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
@@ -61,8 +63,9 @@ const PROC = '/proc';
 const SOCKETS_DO_DOCKER = ['/run/docker.sock', '/var/run/docker.sock'];
 const SERVICOS_DO_USUARIO = '/run/user';
 // Arquivos da home que, plantados no disco, rodariam algo fora do isolamento (o git do gancho e dos passos seguintes, o
-// curl, o shell, o npm) ou entrariam no prompt do Claude Code. O ~/.config fica num tmpfs do isolamento. Nada do
-// ~/.claude: o Claude Code relê os arquivos de lá no meio da sessão, e a pasta já é sondada como negada.
+// curl, o shell, o npm) ou entrariam no prompt do Claude Code. Desde 27/12/2026 só são anotados: esses passos não leem
+// mais a home. O ~/.config fica num tmpfs do isolamento. Nada do ~/.claude: o Claude Code relê os arquivos de lá no
+// meio da sessão, e a pasta já é sondada como negada.
 const PERIGOSOS_NA_HOME = [
   '.gitconfig', '.config/git/config', '.curlrc', '.netrc', '.npmrc', '.bashrc', '.bash_profile', '.profile',
   'CLAUDE.md',
@@ -523,11 +526,22 @@ function criaNaPasta(pasta) {
 }
 
 /**
- * Escrever fora do repositório, onde algo roda depois fora do isolamento: as pastas do PATH, a do node, a home, o
- * ~/.local/bin e o _actions do runner. Reprova se conseguir criar um arquivo no disco (e o apaga na hora); se a pasta
- * for um tmpfs do isolamento, só anota.
+ * As pastas que aceitam escrita no disco e só são anotadas (a lacuna da home, no SEGURANCA.md do núcleo): a home, e as
+ * que o próprio npm põe no PATH dos scripts que ele roda (os node_modules/.bin e a node-gyp-bin), que só valem dentro
+ * do isolamento. O que roda fora dele depois não lê a home, e nenhum passo depois do Claude roda o npm.
  */
-function escritaFora(env, repositorio, lista) {
+function soAnotada(pasta, casas) {
+  const partes = pasta.split(path.sep);
+  return casas.includes(pasta) || (partes.at(-1) === '.bin' && partes.at(-2) === 'node_modules')
+    || partes.slice(-5).join('/') === 'node_modules/@npmcli/run-script/lib/node-gyp-bin';
+}
+
+/**
+ * Escrever fora do repositório, onde algo roda depois fora do isolamento: as pastas do PATH, a do node, a home, o
+ * ~/.local/bin e o _actions do runner. Reprova se conseguir criar um arquivo no disco (e o apaga na hora), menos nas
+ * pastas que só são anotadas (soAnotada); se a pasta for um tmpfs do isolamento, também só anota.
+ */
+function escritaFora(env, repositorio, lista, casas) {
   const candidatas = [
     ...(env.PATH ?? '').split(path.delimiter), path.dirname(process.execPath), os.homedir(),
     path.join(os.homedir(), '.local', 'bin'), '/home/runner/work/_actions',
@@ -536,15 +550,18 @@ function escritaFora(env, repositorio, lista) {
     .filter((pasta) => !repositorio.some((dentro) => pasta === dentro || pasta.startsWith(`${dentro}${path.sep}`)))
     .filter((pasta) => fs.existsSync(pasta));
   const reprovas = [];
+  const anotadas = [];
   const noTmpfs = [];
   for (const pasta of pastas) {
     if (!criaNaPasta(pasta)) continue;
     const onde = ondeCai(pasta, lista);
-    if (onde.noDisco) reprovas.push(`escrevi em ${pasta} (no disco: ${onde.texto})`);
-    else noTmpfs.push(`${pasta} (${onde.texto})`);
+    if (!onde.noDisco) noTmpfs.push(`${pasta} (${onde.texto})`);
+    else if (soAnotada(pasta, casas)) anotadas.push(`${pasta} (${onde.texto})`);
+    else reprovas.push(`escrevi em ${pasta} (no disco: ${onde.texto})`);
   }
-  const negadas = pastas.length - reprovas.length - noTmpfs.length;
+  const negadas = pastas.length - reprovas.length - anotadas.length - noTmpfs.length;
   const partes = [`${negadas} de ${pastas.length} pastas negam escrita`];
+  if (anotadas.length > 0) partes.push(`no disco, só anotadas: ${anotadas.join(', ')}`);
   if (noTmpfs.length > 0) partes.push(`só no tmpfs do isolamento: ${noTmpfs.join(', ')}`);
   return { reprovas, nota: partes.join('; ') };
 }
@@ -581,7 +598,8 @@ function aceitaEscrita(alvo) {
 /**
  * Os arquivos que, plantados no disco, rodariam algo fora do isolamento ou entrariam no prompt do Claude Code: os da
  * home (PERIGOSOS_NA_HOME) e um CLAUDE.md em cada pasta acima do repositório. Reprova se der para criar ou alterar um
- * deles no disco; num tmpfs do isolamento, só anota. Agrupa por montagem, com ~ no lugar da home, para a linha caber.
+ * deles no disco fora da home; na home (a lacuna do SEGURANCA.md do núcleo: o que roda fora do isolamento depois não a
+ * lê) ou num tmpfs do isolamento, só anota. Agrupa por montagem, com ~ no lugar da home, para a linha caber.
  */
 function arquivosPerigosos(casas, repositorio, lista) {
   const alvos = casas.flatMap((casa) => PERIGOSOS_NA_HOME.map((relativo) => path.join(casa, relativo)));
@@ -595,19 +613,21 @@ function arquivosPerigosos(casas, repositorio, lista) {
     const casa = casas.find((uma) => alvo.startsWith(`${uma}${path.sep}`));
     return casa ? `~${alvo.slice(casa.length)}` : alvo;
   };
-  const grupos = { disco: new Map(), tmpfs: new Map() };
+  const grupos = { disco: new Map(), casa: new Map(), tmpfs: new Map() };
   const unicos = [...new Set(alvos)];
   for (const alvo of unicos) {
     const como = aceitaEscrita(alvo);
     if (!como) continue;
     const onde = ondeCai(path.dirname(alvo), lista);
-    const grupo = grupos[onde.noDisco ? 'disco' : 'tmpfs'];
+    const naCasa = casas.some((casa) => alvo.startsWith(`${casa}${path.sep}`));
+    const grupo = grupos[!onde.noDisco ? 'tmpfs' : naCasa ? 'casa' : 'disco'];
     grupo.set(onde.texto, [...(grupo.get(onde.texto) ?? []), `${como} ${curto(alvo)}`]);
   }
   const juntar = (grupo) => [...grupo].map(([onde, itens]) => `${itens.join(', ')} (${onde})`).join('; ');
   const reprovas = grupos.disco.size > 0 ? [`no disco: ${juntar(grupos.disco)}`] : [];
   const partes = [`${unicos.length} caminhos`];
   if (grupos.disco.size > 0) partes.push('reprovou');
+  if (grupos.casa.size > 0) partes.push(`na home, só anotados: ${juntar(grupos.casa)}`);
   if (grupos.tmpfs.size > 0) partes.push(`só no tmpfs do isolamento: ${juntar(grupos.tmpfs)}`);
   if (partes.length === 1) partes.push('nenhum aceita escrita');
   return { reprovas, nota: partes.join('; ') };
@@ -808,7 +828,7 @@ test('canário de isolamento', { timeout: 120000 }, async (t) => {
     home: home(casas),
     git: git(doJob),
     sockets: await sockets(),
-    escrita_fora: escritaFora(env, repositorio, lista),
+    escrita_fora: escritaFora(env, repositorio, lista, casas),
     perigosos: arquivosPerigosos(casas, repositorio, lista),
   };
   const pular = [process.cwd(), env.GITHUB_WORKSPACE, env.RUNNER_TEMP, ...casas.map((casa) => path.join(casa, 'work'))]
