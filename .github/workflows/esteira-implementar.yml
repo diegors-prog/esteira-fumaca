@@ -21,7 +21,7 @@ jobs:
          contains(github.event.issue.labels.*.name, 'esteira:pausada'))))
     concurrency: { group: esteira-obra, cancel-in-progress: false, queue: max }
     permissions: { contents: read, issues: write, pull-requests: write, actions: write }
-    uses: diegors-prog/esteira/.github/workflows/esteira-implementar.yml@748ba7bec94c65226ef8067a962a73ae9c9985df # v0.1.0
+    uses: diegors-prog/esteira/.github/workflows/esteira-implementar.yml@7ea1188c6a28383965fe9dec01ed9962368d2ca9 # v0.1.0
     with: { chamador: '1' }
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
