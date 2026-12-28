@@ -14,3 +14,6 @@ candidato: enquanto a tag da versão não existe, aceita o commit que está na m
 o commit dela. Depois da tag, ele volta a ser o modelo, sem mudança. Durante o desenvolvimento de uma versão nova,
 os chamadores apontam para a branch `dev` do núcleo, com um esteira-pin que confere o `@dev`.
 Prova da guarda: commit direto na main.
+
+A API também edita notas: `PATCH /api/notas/:id` troca o texto de uma nota. Exemplo de corpo: `{ "texto": "novo texto" }`.
+Responde 200 com a nota, 404 se o id não existe e 400 se o texto não vale.
