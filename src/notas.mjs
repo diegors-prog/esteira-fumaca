@@ -17,6 +17,11 @@ export function criarNota(texto, { agora = () => new Date(), gerarId = () => cry
   return { id: gerarId(), texto: normalizarTexto(texto), criadaEm: agora().toISOString() };
 }
 
+/** A nota com o texto novo (mesmas regras da criação); id e criadaEm não mudam. */
+export function editarNota(nota, texto) {
+  return { ...nota, texto: normalizarTexto(texto) };
+}
+
 /** As notas das mais novas para as mais velhas, sem mudar a lista recebida. */
 export function ordenarNotas(notas) {
   return [...notas].sort((a, b) => b.criadaEm.localeCompare(a.criadaEm));

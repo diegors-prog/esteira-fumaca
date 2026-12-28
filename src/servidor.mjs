@@ -1,7 +1,7 @@
 // Servidor HTTP do bloco de notas: estáticos por lista fechada e a API JSON em /api/notas. As notas ficam em memória.
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { criarNota, ordenarNotas } from './notas.mjs';
+import { criarNota, editarNota, ordenarNotas } from './notas.mjs';
 
 const PUBLICO = new URL('../public/', import.meta.url);
 
@@ -80,9 +80,20 @@ export function criarServidor({ notas = [], relogio, gerarId } = {}) {
       }
       const alvo = /^\/api\/notas\/([^/]+)$/.exec(pathname);
       if (alvo) {
-        if (req.method !== 'DELETE') return responder(res, 405, { erro: 'método não permitido' });
+        if (req.method !== 'DELETE' && req.method !== 'PATCH') {
+          return responder(res, 405, { erro: 'método não permitido' });
+        }
         const indice = notas.findIndex((nota) => nota.id === alvo[1]);
         if (indice === -1) return responder(res, 404, { erro: 'nota não encontrada' });
+        if (req.method === 'PATCH') {
+          const corpo = await lerJson(req);
+          try {
+            notas[indice] = editarNota(notas[indice], corpo?.texto);
+          } catch (erro) {
+            return responder(res, 400, { erro: erro.message });
+          }
+          return responder(res, 200, notas[indice]);
+        }
         notas.splice(indice, 1);
         res.writeHead(204, { 'content-security-policy': "default-src 'self'", 'x-content-type-options': 'nosniff' });
         return res.end();
