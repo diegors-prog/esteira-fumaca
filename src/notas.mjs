@@ -24,5 +24,5 @@ export function editarNota(nota, texto) {
 
 /** As notas das mais novas para as mais velhas, sem mudar a lista recebida. */
 export function ordenarNotas(notas) {
-    return [...notas].sort((a, b) => a.criadaEm.localeCompare(b.criadaEm));
+  return [...notas].sort((a, b) => b.criadaEm.localeCompare(a.criadaEm));
 }
