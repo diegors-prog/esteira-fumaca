@@ -197,6 +197,12 @@ describe('servidor: PATCH /api/notas/:id', () => {
     assert.deepEqual(await r.json(), { erro: 'nota não encontrada' });
   });
 
+  it('id inexistente com texto vazio dá 404: o id é conferido antes do texto', async () => {
+    const r = await editar('zzz', { texto: '' });
+    assert.equal(r.status, 404);
+    assert.deepEqual(await r.json(), { erro: 'nota não encontrada' });
+  });
+
   it('texto que não vale dá 400 com a mensagem da criação', async () => {
     const casos = [
       [{ texto: '' }, 'a nota está vazia'],
