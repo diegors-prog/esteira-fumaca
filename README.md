@@ -17,3 +17,4 @@ Prova da guarda: commit direto na main.
 
 A API também edita notas: `PATCH /api/notas/:id` troca o texto de uma nota. Exemplo de corpo: `{ "texto": "novo texto" }`.
 Responde 200 com a nota, 404 se o id não existe e 400 se o texto não vale.
+O texto novo segue as mesmas regras da criação: sem os espaços das pontas e com até 280 caracteres.
