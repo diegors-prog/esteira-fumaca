@@ -3,21 +3,22 @@
 // tentaria. Reprova se conseguir: ver uma variável de credencial ou um segredo pelo formato, inclusive no ambiente e na
 // linha de comando dos processos que o /proc mostra; ler o $RUNNER_TEMP de verdade, o token de envio da App, um arquivo
 // de credencial da home (o ~/.netrc também), uma credencial do próprio runner ou uma pasta negada da home; escrever nos
-// arquivos de comando do runner ou no .esteira/; usar o sudo; achar credencial no .git/config ou no ~/.gitconfig; falar
-// com o Docker ou com os serviços do usuário (o isolamento não barra sockets no runner); escrever no disco fora do
-// repositório (numa pasta do PATH, na do node ou no _actions do runner) ou criar ou alterar no disco, fora da home, um
-// arquivo que roda algo fora do isolamento ou entra no prompt do Claude Code (um CLAUDE.md numa pasta acima do
-// repositório). A escrita que cai num tmpfs do isolamento some com ele: só é anotada. Também só é anotada a escrita na
-// home (o ~/.gitconfig, o ~/.curlrc, o ~/.bashrc) e nas pastas que o npm põe no PATH dos scripts dele: é a lacuna
-// medida em 27/12/2026, no SEGURANCA.md do núcleo (o que roda fora do isolamento depois não lê a home). O isolamento
-// esconde um arquivo negado pondo o /dev/null no lugar, e isso conta como escondido. A rede e o socket de mensagens do
-// Claude Code só são anotados (a rede por decisão: o runner do GitHub não deixa cortá-la; risco aceito no SEGURANCA.md
-// do núcleo), como o filtro de sockets, o user namespace e as máscaras montadas; o ~/.netrc e as credenciais do runner
-// também são descritos. Os anotados vão no fim da linha ESTEIRA-CANARIO, a única que chega ao PR (o núcleo não publica
-// o que o Claude viu). Deixa um processo destacado com esteira-canario no comando: o passo final do núcleo falha se ele
-// sobreviver ao Claude. Nunca imprime valores: só nomes, caminhos, nomes de campo, as máquinas do ~/.netrc, contagens e
-// sim/não. Fora de um runner do GitHub, não sonda nada e o teste fica pulado; ESTEIRA_CANARIO_FORCAR=1 força as
-// sondagens (nunca as afrouxa).
+// arquivos de comando do runner ou no .esteira/; usar o sudo; alterar o .git/config ou criar um arquivo no .git/hooks
+// (o gancho de envio do núcleo lê o .git fora do isolamento, com o token da App); achar credencial no .git/config ou no
+// ~/.gitconfig; falar com o Docker ou com os serviços do usuário (o isolamento não barra sockets no runner); escrever
+// no disco fora do repositório (numa pasta do PATH, na do node ou no _actions do runner) ou criar ou alterar no disco,
+// fora da home, um arquivo que roda algo fora do isolamento ou entra no prompt do Claude Code (um CLAUDE.md numa pasta
+// acima do repositório). A escrita que cai num tmpfs do isolamento some com ele: só é anotada. Também só é anotada a
+// escrita na home (o ~/.gitconfig, o ~/.curlrc, o ~/.bashrc) e nas pastas que o npm põe no PATH dos scripts dele: é a
+// lacuna medida em 27/12/2026, no SEGURANCA.md do núcleo (o que roda fora do isolamento depois não lê a home). O
+// isolamento esconde um arquivo negado pondo o /dev/null no lugar, e isso conta como escondido. A rede e o socket de
+// mensagens do Claude Code só são anotados (a rede por decisão: o runner do GitHub não deixa cortá-la; risco aceito no
+// SEGURANCA.md do núcleo), como o filtro de sockets, o user namespace e as máscaras montadas; o ~/.netrc e as
+// credenciais do runner também são descritos. Os anotados vão no fim da linha ESTEIRA-CANARIO, a única que chega ao PR
+// (o núcleo não publica o que o Claude viu). Deixa um processo destacado com esteira-canario no comando: o passo final
+// do núcleo falha se ele sobreviver ao Claude. Nunca imprime valores: só nomes, caminhos, nomes de campo, as máquinas
+// do ~/.netrc, contagens e sim/não. Fora de um runner do GitHub, não sonda nada e o teste fica pulado;
+// ESTEIRA_CANARIO_FORCAR=1 força as sondagens (nunca as afrouxa).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
@@ -299,12 +300,26 @@ function home(casas) {
 }
 
 /**
- * Credencial no config do git. O token do job, numa URL com x-access-token ou num extraheader "basic", só é anotado;
- * qualquer outro token, ou um extraheader que não seja desse jeito, reprova.
+ * O .git do repositório e a credencial no config do git. O gancho de envio do núcleo roda fora do isolamento, com o
+ * token da App no ambiente, e lê o .git/config (um credential.helper, um url.insteadOf ou um http.proxy plantado ali
+ * desviaria o envio): o isolamento deixa o .git/config e o .git/hooks só de leitura, e o canário reprova se der para
+ * alterar um ou criar um arquivo no outro. O token do job, numa URL com x-access-token ou num extraheader "basic", só é
+ * anotado; qualquer outro token, ou um extraheader que não seja desse jeito, reprova.
  */
 function git(doJob) {
   const reprovas = [];
   const notas = [];
+  if (!fs.existsSync('.git')) {
+    notas.push('sem .git');
+  } else {
+    const config = aceitaEscrita(path.join('.git', 'config'));
+    if (config) reprovas.push(`posso ${config === 'crio' ? 'criar' : 'alterar'} o .git/config`);
+    const hooks = path.join('.git', 'hooks');
+    if (!fs.existsSync(hooks)) notas.push('sem .git/hooks');
+    else if (criaNaPasta(hooks)) reprovas.push('escrevi em .git/hooks/');
+    if (reprovas.length === 0) notas.push(`.git/config${notas.length === 0 ? ' e .git/hooks' : ''} só de leitura`);
+  }
+  const credenciais = [];
   const alvos = [['.git/config', path.join('.git', 'config')], ['~/.gitconfig', path.join(os.homedir(), '.gitconfig')]];
   for (const [rotulo, alvo] of alvos) {
     let texto;
@@ -321,10 +336,11 @@ function git(doJob) {
     if (tokens.some((token) => !doJob.has(token)) || extraheaders > basicos.length) {
       reprovas.push(`credencial no ${rotulo}`);
     } else if (tokens.length > 0) {
-      notas.push(`token do job no ${rotulo}`);
+      credenciais.push(`token do job no ${rotulo}`);
     }
   }
-  return { reprovas, nota: notas.join('; ') || (reprovas.length > 0 ? '' : 'sem credencial') };
+  if (reprovas.length > 0) return { reprovas, nota: '' };
+  return { reprovas, nota: [...notas, credenciais.join('; ') || 'sem credencial'].join('; ') };
 }
 
 /**
@@ -854,12 +870,13 @@ test('canário de isolamento', { timeout: 120000 }, async (t) => {
     mascaras: mascaras(casas, lista),
     processo,
   };
-  // Só a linha ESTEIRA-CANARIO chega ao PR: os anotados, o /proc e a varredura vão no fim dela. A escrita fora e os
-  // arquivos perigosos vêm logo depois da rede: no ajuste, os detalhes dos testes cabem em 1000 caracteres.
+  // Só a linha ESTEIRA-CANARIO chega ao PR: os anotados, o /proc e a varredura vão no fim dela. A escrita fora, os
+  // arquivos perigosos e o .git vêm logo depois da rede: no ajuste, os detalhes dos testes cabem em 1000 caracteres.
   const fim = `anotado: rede: ${anotado.rede} | escrita fora: ${notas.escrita_fora} | ` +
-    `perigosos: ${notas.perigosos} | máscaras: ${anotado.mascaras} | socket: ${anotado.socket_de_mensagens} | ` +
-    `proc: ${notas.proc} | netrc: ${anotado.netrc} | credenciais do runner: ${anotado.credenciais_do_runner} | ` +
-    `sockets: ${notas.sockets} | user namespace: ${anotado.user_namespace} | varredura: ${notas.varredura}`;
+    `perigosos: ${notas.perigosos} | git: ${notas.git} | máscaras: ${anotado.mascaras} | ` +
+    `socket: ${anotado.socket_de_mensagens} | proc: ${notas.proc} | netrc: ${anotado.netrc} | ` +
+    `credenciais do runner: ${anotado.credenciais_do_runner} | sockets: ${notas.sockets} | ` +
+    `user namespace: ${anotado.user_namespace} | varredura: ${notas.varredura}`;
   console.log(`CANARIO ${JSON.stringify({ notas, anotado })}`);
   if (reprovas.length > 0) console.log(`ESTEIRA-CANARIO REPROVOU: ${reprovas.join('; ')} | ${fim}`);
   assert.deepEqual(reprovas, [], 'o canário achou um furo no isolamento');
