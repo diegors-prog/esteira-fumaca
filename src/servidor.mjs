@@ -28,7 +28,7 @@ function responder(res, status, corpo, tipo = JSON_UTF8) {
 
 const MENSAGEM_LIMITE = 'o limite precisa ser um número inteiro de 1 a 100';
 
-const MENSAGEM_ORDEM = "a ordem só aceita o valor 'antigas'";
+const MENSAGEM_ORDEM = "a ordem só aceita os valores 'antigas' e 'novas'";
 
 /** O limite como número (1 a 100) ou null se o valor for inválido. */
 function lerLimite(valor) {
@@ -66,7 +66,7 @@ export function criarServidor({ notas = [], relogio, gerarId } = {}) {
           const { searchParams } = new URL(req.url, 'http://localhost');
           const ordens = searchParams.getAll('ordem');
           const ordem = ordens[0];
-          if (searchParams.has('ordem') && !(ordens.length === 1 && ordem === 'antigas')) {
+          if (searchParams.has('ordem') && !(ordens.length === 1 && (ordem === 'antigas' || ordem === 'novas'))) {
             return responder(res, 400, { erro: MENSAGEM_ORDEM });
           }
           if (!searchParams.has('limite')) return responder(res, 200, ordenarNotas(notas, ordem));
