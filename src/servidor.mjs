@@ -26,6 +26,8 @@ function responder(res, status, corpo, tipo = JSON_UTF8) {
   res.end(tipo === JSON_UTF8 ? JSON.stringify(corpo) : corpo);
 }
 
+export const MAX_BUSCA = 50;
+
 const MENSAGEM_LIMITE = 'o limite precisa ser um número inteiro de 1 a 100';
 
 /** O limite como número (1 a 100) ou null se o valor for inválido. */
@@ -62,7 +64,11 @@ export function criarServidor({ notas = [], relogio, gerarId } = {}) {
       if (pathname === '/api/notas') {
         if (req.method === 'GET') {
           const { searchParams } = new URL(req.url, 'http://localhost');
-          const ordenadas = ordenarNotas(filtrarNotas(notas, searchParams.get('busca')));
+          const busca = searchParams.get('busca');
+          if (busca !== null && [...busca.trim()].length > MAX_BUSCA) {
+            return responder(res, 400, { erro: 'busca muito longa' });
+          }
+          const ordenadas = ordenarNotas(filtrarNotas(notas, busca));
           if (!searchParams.has('limite')) return responder(res, 200, ordenadas);
           const limite = lerLimite(searchParams.get('limite'));
           if (limite === null) return responder(res, 400, { erro: MENSAGEM_LIMITE });

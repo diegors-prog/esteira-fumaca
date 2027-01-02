@@ -213,4 +213,11 @@ describe('servidor: ?busca=palavra', () => {
     assert.deepEqual(await textos('?busca=mae'), ['Ligar para mãe']);
     assert.deepEqual(await textos('?busca=CAFE'), ['Café com leite']);
   });
+
+  it('busca com mais de 50 caracteres devolve 400; com 50 passa', async () => {
+    const r = await fetch(`${base}/api/notas?busca=${'a'.repeat(51)}`);
+    assert.equal(r.status, 400);
+    assert.deepEqual(await r.json(), { erro: 'busca muito longa' });
+    assert.deepEqual(await textos(`?busca=${'a'.repeat(50)}`), []);
+  });
 });
