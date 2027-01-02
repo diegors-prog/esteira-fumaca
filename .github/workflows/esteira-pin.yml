@@ -1,9 +1,6 @@
 name: esteira-pin
 
-# Esteira · conferência do pin, versão da fumaça de release: o modelo do núcleo (modelos/esteira-pin.yml) com um modo
-# candidato no fim. Enquanto a tag da versão não existe, aceita o commit que está na main do núcleo (o candidato da
-# fumaça); quando a tag existe, só o commit dela, como o modelo. Depois da tag, a fumaça volta para o modelo sem
-# mudança. Só a fumaça usa este modo: no repositório de quem instala, a versão tem de existir.
+# Esteira · conferência do pin. Vai em .github/workflows/esteira-pin.yml, sem mudar nada.
 # Confere, antes do merge, que os 5 chamadores da esteira apontam para o commit de uma tag oficial do núcleo, todos o
 # mesmo, no formato uses: diegors-prog/esteira/.github/workflows/esteira-<nome>.yml@<SHA de 40> # vX.Y.Z, e que nenhum
 # outro workflow usa o núcleo. Um commit que só existe num fork também resolve pelo nome do núcleo ("impostor
@@ -84,24 +81,12 @@ jobs:
           if [ -z "$oficial" ]; then
             oficial=$(printf '%s\n' "$saida" | awk -v ref="refs/tags/$tag_comum" '$2 == ref { print $1 }')
           fi
-          if [ -n "$oficial" ]; then
-            if [ "$sha_comum" != "$oficial" ]; then
-              echo "::error::$sha_comum não é o commit da tag $tag_comum do núcleo ($oficial)"
-              exit 1
-            fi
-            echo "Os 5 chamadores apontam para $tag_comum ($sha_comum), o commit da tag oficial do núcleo."
-            exit 0
-          fi
-          # Modo candidato: a tag ainda não existe. O commit tem de estar na main do núcleo, buscada pelo nome do
-          # núcleo; um commit de fork ("impostor commit") nunca está nela.
-          main_do_nucleo="$RUNNER_TEMP/nucleo-main"
-          if ! git clone -q --filter=blob:none --no-checkout --single-branch --branch main \
-            "$nucleo" "$main_do_nucleo"; then
-            echo "::error::não consegui buscar a main do núcleo; rode o check de novo"
+          if [ -z "$oficial" ]; then
+            echo "::error::a versão $tag_comum não existe no núcleo"
             exit 1
           fi
-          if ! GIT_NO_LAZY_FETCH=1 git -C "$main_do_nucleo" merge-base --is-ancestor "$sha_comum" HEAD 2>/dev/null; then
-            echo "::error::a versão $tag_comum ainda não existe, e $sha_comum não está na main do núcleo"
+          if [ "$sha_comum" != "$oficial" ]; then
+            echo "::error::$sha_comum não é o commit da tag $tag_comum do núcleo ($oficial)"
             exit 1
           fi
-          echo "Modo candidato: a versão $tag_comum ainda não existe, e $sha_comum está na main do núcleo."
+          echo "Os 5 chamadores apontam para $tag_comum ($sha_comum), o commit da tag oficial do núcleo."
