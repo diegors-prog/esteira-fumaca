@@ -10,7 +10,7 @@ jobs:
     if: >-
       vars.ESTEIRA_DESLIGADA != 'true'
     permissions: { contents: read, issues: write, pull-requests: read }
-    uses: diegors-prog/esteira/.github/workflows/esteira-guarda.yml@32bb232647c43438171729354d3171b5597ee14b # v0.1.1
+    uses: diegors-prog/esteira/.github/workflows/esteira-guarda.yml@7ea1188c6a28383965fe9dec01ed9962368d2ca9 # v0.1.0
     with: { chamador: '1' }
     secrets:
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
