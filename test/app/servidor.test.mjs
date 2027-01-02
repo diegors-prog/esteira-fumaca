@@ -169,7 +169,7 @@ describe('servidor: ?busca=palavra', () => {
   let base;
 
   before(async () => {
-    const itens = ['Comprar Mercado', 'Ligar para mãe', 'mercado de flores', 'Ir ao MERCADO'];
+    const itens = ['Comprar Mercado', 'Ligar para mãe', 'mercado de flores', 'Ir ao MERCADO', 'Café com leite'];
     const notas = itens.map((texto, i) => ({ id: `b${i}`, texto, criadaEm: `2026-12-14T12:00:0${i}.000Z` }));
     servidor = criarServidor({ notas });
     await new Promise((pronto) => servidor.listen(0, '127.0.0.1', pronto));
@@ -192,9 +192,9 @@ describe('servidor: ?busca=palavra', () => {
   });
 
   it('sem busca ou com busca vazia devolve todas', async () => {
-    assert.equal((await textos('')).length, 4);
-    assert.equal((await textos('?busca=')).length, 4);
-    assert.equal((await textos('?busca=%20%20')).length, 4);
+    assert.equal((await textos('')).length, 5);
+    assert.equal((await textos('?busca=')).length, 5);
+    assert.equal((await textos('?busca=%20%20')).length, 5);
   });
 
   it('sem correspondência devolve lista vazia com 200', async () => {
@@ -207,5 +207,10 @@ describe('servidor: ?busca=palavra', () => {
 
   it('entende acento na busca', async () => {
     assert.deepEqual(await textos('?busca=m%C3%A3e'), ['Ligar para mãe']);
+  });
+
+  it('ignora acentos: busca=mae acha "mãe" e busca=cafe acha "Café"', async () => {
+    assert.deepEqual(await textos('?busca=mae'), ['Ligar para mãe']);
+    assert.deepEqual(await textos('?busca=CAFE'), ['Café com leite']);
   });
 });

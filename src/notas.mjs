@@ -17,11 +17,15 @@ export function criarNota(texto, { agora = () => new Date(), gerarId = () => cry
   return { id: gerarId(), texto: normalizarTexto(texto), criadaEm: agora().toISOString() };
 }
 
-/** As notas cujo texto contém a busca, sem diferenciar maiúsculas de minúsculas; busca vazia devolve todas. */
+function semAcento(texto) {
+  return texto.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+}
+
+/** As notas cujo texto contém a busca, sem diferenciar maiúsculas de minúsculas nem acentos; busca vazia devolve todas. */
 export function filtrarNotas(notas, busca) {
-  const termo = typeof busca === 'string' ? busca.trim().toLowerCase() : '';
+  const termo = typeof busca === 'string' ? semAcento(busca.trim()) : '';
   if (!termo) return [...notas];
-  return notas.filter((nota) => nota.texto.toLowerCase().includes(termo));
+  return notas.filter((nota) => semAcento(nota.texto).includes(termo));
 }
 
 /** As notas das mais novas para as mais velhas, sem mudar a lista recebida. */

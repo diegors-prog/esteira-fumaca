@@ -39,6 +39,13 @@ describe('filtrarNotas', () => {
     assert.deepEqual(filtrarNotas(notas, 'MÃE').map((n) => n.id), ['b']);
   });
 
+  it('ignora acentos nos dois lados', () => {
+    const cafe = [{ id: 'c', texto: 'Café com leite', criadaEm: '2026-12-14T12:00:03.000Z' }];
+    assert.deepEqual(filtrarNotas(cafe, 'cafe').map((n) => n.id), ['c']);
+    assert.deepEqual(filtrarNotas(cafe, 'CAFÉ').map((n) => n.id), ['c']);
+    assert.deepEqual(filtrarNotas(notas, 'mae').map((n) => n.id), ['b']);
+  });
+
   it('busca vazia, só com espaços ou ausente devolve todas; sem acerto devolve vazio', () => {
     assert.equal(filtrarNotas(notas, '').length, 2);
     assert.equal(filtrarNotas(notas, '   ').length, 2);
