@@ -163,3 +163,49 @@ describe('servidor: DELETE /api/notas/:id', () => {
     });
   }
 });
+
+describe('servidor: ?busca=palavra', () => {
+  let servidor;
+  let base;
+
+  before(async () => {
+    const itens = ['Comprar Mercado', 'Ligar para mãe', 'mercado de flores', 'Ir ao MERCADO'];
+    const notas = itens.map((texto, i) => ({ id: `b${i}`, texto, criadaEm: `2026-12-14T12:00:0${i}.000Z` }));
+    servidor = criarServidor({ notas });
+    await new Promise((pronto) => servidor.listen(0, '127.0.0.1', pronto));
+    base = `http://127.0.0.1:${servidor.address().port}`;
+  });
+
+  after(() => new Promise((pronto) => servidor.close(pronto)));
+
+  const textos = async (consulta) => {
+    const r = await fetch(`${base}/api/notas${consulta}`);
+    assert.equal(r.status, 200);
+    return (await r.json()).map((n) => n.texto);
+  };
+
+  it('filtra sem diferenciar maiúsculas, da mais nova para a mais velha', async () => {
+    const esperado = ['Ir ao MERCADO', 'mercado de flores', 'Comprar Mercado'];
+    for (const busca of ['mercado', 'MERCADO', 'Mercado']) {
+      assert.deepEqual(await textos(`?busca=${busca}`), esperado);
+    }
+  });
+
+  it('sem busca ou com busca vazia devolve todas', async () => {
+    assert.equal((await textos('')).length, 4);
+    assert.equal((await textos('?busca=')).length, 4);
+    assert.equal((await textos('?busca=%20%20')).length, 4);
+  });
+
+  it('sem correspondência devolve lista vazia com 200', async () => {
+    assert.deepEqual(await textos('?busca=inexistente'), []);
+  });
+
+  it('o limite vale sobre as notas já filtradas', async () => {
+    assert.deepEqual(await textos('?busca=mercado&limite=2'), ['Ir ao MERCADO', 'mercado de flores']);
+  });
+
+  it('entende acento na busca', async () => {
+    assert.deepEqual(await textos('?busca=m%C3%A3e'), ['Ligar para mãe']);
+  });
+});

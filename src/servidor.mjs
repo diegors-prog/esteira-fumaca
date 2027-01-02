@@ -1,7 +1,7 @@
 // Servidor HTTP do bloco de notas: estáticos por lista fechada e a API JSON em /api/notas. As notas ficam em memória.
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { criarNota, ordenarNotas } from './notas.mjs';
+import { criarNota, filtrarNotas, ordenarNotas } from './notas.mjs';
 
 const PUBLICO = new URL('../public/', import.meta.url);
 
@@ -62,10 +62,11 @@ export function criarServidor({ notas = [], relogio, gerarId } = {}) {
       if (pathname === '/api/notas') {
         if (req.method === 'GET') {
           const { searchParams } = new URL(req.url, 'http://localhost');
-          if (!searchParams.has('limite')) return responder(res, 200, ordenarNotas(notas));
+          const ordenadas = ordenarNotas(filtrarNotas(notas, searchParams.get('busca')));
+          if (!searchParams.has('limite')) return responder(res, 200, ordenadas);
           const limite = lerLimite(searchParams.get('limite'));
           if (limite === null) return responder(res, 400, { erro: MENSAGEM_LIMITE });
-          return responder(res, 200, ordenarNotas(notas).slice(0, limite));
+          return responder(res, 200, ordenadas.slice(0, limite));
         }
         if (req.method !== 'POST') return responder(res, 405, { erro: 'método não permitido' });
         const corpo = await lerJson(req);

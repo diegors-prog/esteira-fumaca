@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { TAMANHO_MAXIMO, criarNota, normalizarTexto, ordenarNotas } from '../../src/notas.mjs';
+import { TAMANHO_MAXIMO, criarNota, filtrarNotas, normalizarTexto, ordenarNotas } from '../../src/notas.mjs';
 
 describe('notas', () => {
   it('tira os espaços das pontas e recusa nota vazia ou que não é texto', () => {
@@ -23,5 +23,26 @@ describe('notas', () => {
     const notas = [{ id: 'a', criadaEm: '2026-12-01T00:00:00.000Z' }, { id: 'b', criadaEm: '2026-12-02T00:00:00.000Z' }];
     assert.deepEqual(ordenarNotas(notas).map((n) => n.id), ['b', 'a']);
     assert.deepEqual(notas.map((n) => n.id), ['a', 'b']);
+  });
+});
+
+describe('filtrarNotas', () => {
+  const notas = [
+    { id: 'a', texto: 'Comprar Mercado', criadaEm: '2026-12-14T12:00:01.000Z' },
+    { id: 'b', texto: 'Ligar para mãe', criadaEm: '2026-12-14T12:00:02.000Z' },
+  ];
+
+  it('acha por trecho, sem diferenciar maiúsculas', () => {
+    for (const busca of ['mercado', 'MERCADO', 'Merc', '  mercado  ']) {
+      assert.deepEqual(filtrarNotas(notas, busca).map((n) => n.id), ['a']);
+    }
+    assert.deepEqual(filtrarNotas(notas, 'MÃE').map((n) => n.id), ['b']);
+  });
+
+  it('busca vazia, só com espaços ou ausente devolve todas; sem acerto devolve vazio', () => {
+    assert.equal(filtrarNotas(notas, '').length, 2);
+    assert.equal(filtrarNotas(notas, '   ').length, 2);
+    assert.equal(filtrarNotas(notas, undefined).length, 2);
+    assert.deepEqual(filtrarNotas(notas, 'xyz'), []);
   });
 });
