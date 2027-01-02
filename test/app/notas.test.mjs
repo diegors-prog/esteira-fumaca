@@ -11,7 +11,7 @@ describe('notas', () => {
 
   it('aceita até o tamanho máximo, contando caracteres e não bytes', () => {
     assert.equal(normalizarTexto('é'.repeat(TAMANHO_MAXIMO)).length, TAMANHO_MAXIMO);
-    assert.throws(() => normalizarTexto('a'.repeat(TAMANHO_MAXIMO + 1)), /passa de/);
+    assert.throws(() => normalizarTexto('a'.repeat(TAMANHO_MAXIMO + 1)), /passou de/);
   });
 
   it('cria com o id e a data injetados', () => {
