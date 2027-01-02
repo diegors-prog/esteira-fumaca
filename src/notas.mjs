@@ -17,7 +17,8 @@ export function criarNota(texto, { agora = () => new Date(), gerarId = () => cry
   return { id: gerarId(), texto: normalizarTexto(texto), criadaEm: agora().toISOString() };
 }
 
-/** As notas das mais novas para as mais velhas, sem mudar a lista recebida. */
-export function ordenarNotas(notas) {
-  return [...notas].sort((a, b) => b.criadaEm.localeCompare(a.criadaEm));
+/** As notas das mais novas para as mais velhas (com ordem 'antigas', ao contrário), sem mudar a lista recebida. */
+export function ordenarNotas(notas, ordem) {
+  const sentido = ordem === 'antigas' ? -1 : 1;
+  return [...notas].sort((a, b) => sentido * b.criadaEm.localeCompare(a.criadaEm));
 }

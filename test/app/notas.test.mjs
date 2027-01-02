@@ -24,4 +24,10 @@ describe('notas', () => {
     assert.deepEqual(ordenarNotas(notas).map((n) => n.id), ['b', 'a']);
     assert.deepEqual(notas.map((n) => n.id), ['a', 'b']);
   });
+
+  it("com ordem 'antigas' ordena das mais velhas para as mais novas", () => {
+    const notas = [{ id: 'b', criadaEm: '2026-12-02T00:00:00.000Z' }, { id: 'a', criadaEm: '2026-12-01T00:00:00.000Z' }];
+    assert.deepEqual(ordenarNotas(notas, 'antigas').map((n) => n.id), ['a', 'b']);
+    assert.deepEqual(notas.map((n) => n.id), ['b', 'a']);
+  });
 });

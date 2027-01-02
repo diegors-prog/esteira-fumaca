@@ -121,6 +121,53 @@ describe('servidor: ?limite=N', () => {
   }
 });
 
+describe('servidor: ?ordem=antigas', () => {
+  let servidor;
+  let base;
+  const MENSAGEM = { erro: "a ordem só aceita os valores 'antigas' e 'novas'" };
+
+  before(async () => {
+    const notas = [2, 3, 1].map((i) => ({ id: `o${i}`, texto: `nota ${i}`, criadaEm: `2026-12-14T12:00:0${i}.000Z` }));
+    servidor = criarServidor({ notas });
+    await new Promise((pronto) => servidor.listen(0, '127.0.0.1', pronto));
+    base = `http://127.0.0.1:${servidor.address().port}`;
+  });
+
+  after(() => new Promise((pronto) => servidor.close(pronto)));
+
+  const textos = async (consulta) => {
+    const r = await fetch(`${base}/api/notas${consulta}`);
+    assert.equal(r.status, 200);
+    return (await r.json()).map((n) => n.texto);
+  };
+
+  it('antigas devolve da mais velha para a mais nova', async () => {
+    assert.deepEqual(await textos('?ordem=antigas'), ['nota 1', 'nota 2', 'nota 3']);
+  });
+
+  it('sem ordem segue das mais novas para as mais velhas', async () => {
+    assert.deepEqual(await textos(''), ['nota 3', 'nota 2', 'nota 1']);
+  });
+
+  it('novas devolve das mais novas para as mais velhas, igual a sem ordem', async () => {
+    assert.deepEqual(await textos('?ordem=novas'), ['nota 3', 'nota 2', 'nota 1']);
+    assert.deepEqual(await textos('?ordem=novas&limite=1'), ['nota 3']);
+  });
+
+  it('ordena antes de cortar com o limite', async () => {
+    assert.deepEqual(await textos('?ordem=antigas&limite=1'), ['nota 1']);
+    assert.deepEqual(await textos('?ordem=antigas&limite=2'), ['nota 1', 'nota 2']);
+  });
+
+  for (const consulta of ['ordem=', 'ordem=x', 'ordem=antigas&ordem=antigas', 'ordem=antigas&ordem=x', 'ordem=novas&ordem=novas', 'ordem=Novas', 'ordem=x&limite=5']) {
+    it(`recusa "${consulta}" com 400 sem repetir o valor`, async () => {
+      const r = await fetch(`${base}/api/notas?${consulta}`);
+      assert.equal(r.status, 400);
+      assert.deepEqual(await r.json(), MENSAGEM);
+    });
+  }
+});
+
 describe('servidor: DELETE /api/notas/:id', () => {
   let servidor;
   let base;

@@ -28,6 +28,8 @@ function responder(res, status, corpo, tipo = JSON_UTF8) {
 
 const MENSAGEM_LIMITE = 'o limite precisa ser um número inteiro de 1 a 100';
 
+const MENSAGEM_ORDEM = "a ordem só aceita os valores 'antigas' e 'novas'";
+
 /** O limite como número (1 a 100) ou null se o valor for inválido. */
 function lerLimite(valor) {
   if (!/^[1-9]\d{0,2}$/.test(valor)) return null;
@@ -62,10 +64,15 @@ export function criarServidor({ notas = [], relogio, gerarId } = {}) {
       if (pathname === '/api/notas') {
         if (req.method === 'GET') {
           const { searchParams } = new URL(req.url, 'http://localhost');
-          if (!searchParams.has('limite')) return responder(res, 200, ordenarNotas(notas));
+          const ordens = searchParams.getAll('ordem');
+          const ordem = ordens[0];
+          if (searchParams.has('ordem') && !(ordens.length === 1 && (ordem === 'antigas' || ordem === 'novas'))) {
+            return responder(res, 400, { erro: MENSAGEM_ORDEM });
+          }
+          if (!searchParams.has('limite')) return responder(res, 200, ordenarNotas(notas, ordem));
           const limite = lerLimite(searchParams.get('limite'));
           if (limite === null) return responder(res, 400, { erro: MENSAGEM_LIMITE });
-          return responder(res, 200, ordenarNotas(notas).slice(0, limite));
+          return responder(res, 200, ordenarNotas(notas, ordem).slice(0, limite));
         }
         if (req.method !== 'POST') return responder(res, 405, { erro: 'método não permitido' });
         const corpo = await lerJson(req);
